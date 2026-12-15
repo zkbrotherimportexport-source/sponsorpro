@@ -409,9 +409,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Menu className="h-5 w-5" />
             </button>
 
+            <Link
+              href="/"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white p-0.5 shadow-xs lg:hidden"
+              aria-label="SponsorPro Dashboard"
+            >
+              <img
+                src={ZK_BRAND.logoPath}
+                alt="SponsorPro"
+                className="h-full w-full object-contain"
+              />
+            </Link>
+
             <div className="hidden items-center gap-1.5 text-xs font-semibold text-slate-500 xl:flex shrink-0">
+              <img
+                src={ZK_BRAND.logoPath}
+                alt=""
+                className="h-4 w-4 object-contain"
+              />
               <span>SponsorPro</span>
               <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+              <currentNav.icon className="h-3.5 w-3.5 text-[#1a365d]" />
               <span className="text-[#1a365d]">{currentNav.label}</span>
             </div>
 

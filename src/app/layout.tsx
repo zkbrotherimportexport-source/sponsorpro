@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, Playfair_Display } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "@/context/AuthContext";
@@ -16,13 +16,33 @@ const playfair = Playfair_Display({
   display: "swap",
 });
 
+export const viewport: Viewport = {
+  themeColor: "#1a365d",
+};
+
 export const metadata: Metadata = {
+  applicationName: "SponsorPro",
   title: "SponsorPro · ZK Brothers Visa & Worker Management System",
   description:
     "Enterprise Visa, CoS Allocation, Document Vault, Compliance & Automated Expiry Alert Platform for ZK Brothers (https://zkbrothers.uk).",
+  appleWebApp: {
+    capable: true,
+    title: "SponsorPro",
+    statusBarStyle: "default",
+  },
   icons: {
-    icon: "/images/zk-logo.png",
-    apple: "/images/zk-logo.png",
+    icon: [
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    shortcut: "/favicon.ico",
+    apple: [
+      {
+        url: "/icons/apple-touch-icon.png",
+        sizes: "180x180",
+        type: "image/png",
+      },
+    ],
   },
 };
 
