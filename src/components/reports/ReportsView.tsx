@@ -1,0 +1,681 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import {
+  BarChart3,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Printer,
+} from "lucide-react";
+import { useAuth } from "@/context/AuthContext";
+import { useData } from "@/context/DataContext";
+import { StatusBadge } from "@/components/ui/Badge";
+import { Pagination } from "@/components/ui/Pagination";
+import { SortHeader } from "@/components/ui/SortHeader";
+import { ToastStack, type ToastMessage } from "@/components/ui/Toast";
+import { exportReportToExcel } from "@/lib/exports/excel";
+import { exportReportToPdf } from "@/lib/exports/pdf";
+import { writeAuditLog } from "@/lib/firebase/firestore-service";
+import { BRANCHES } from "@/lib/constants";
+import {
+  formatCurrencyGbp,
+  formatDate,
+  formatDateTime,
+  getDaysUntilExpiry,
+} from "@/lib/utils";
+
+type ReportType = "workers" | "cos" | "applications" | "documents" | "audit";
+
+export function ReportsView() {
+  const { actor } = useAuth();
+  const {
+    workers,
+    cosAllocations,
+    applications,
+    documents,
+    auditLogs,
+    quotaSettings,
+    globalSearch,
+  } = useData();
+
+  const [reportType, setReportType] = useState<ReportType>("workers");
+  const [branchFilter, setBranchFilter] = useState("All");
+  const [localSearch, setLocalSearch] = useState("");
+  const [sortField, setSortField] = useState("col0");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [exporting, setExporting] = useState<"pdf" | "excel" | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const pushToast = (type: "success" | "error", text: string) => {
+    const id = Date.now() + Math.random();
+    setToasts((p) => [...p, { id, type, text }]);
+    setTimeout(() => setToasts((p) => p.filter((t) => t.id !== id)), 4500);
+  };
+
+  const reportPayload = useMemo(() => {
+    const q = (localSearch || globalSearch).trim().toLowerCase();
+
+    if (reportType === "workers") {
+      const rows = workers
+        .filter((w) => {
+          if (branchFilter !== "All" && w.branch !== branchFilter) return false;
+          if (q) {
+            const hay = `${w.fullName} ${w.employeeCode} ${w.cosNumber} ${w.visaType} ${w.branch}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        })
+        .map((w) => {
+          const d = getDaysUntilExpiry(w.visaExpiry);
+          return [
+            w.employeeCode,
+            w.fullName,
+            w.nationality,
+            w.visaType,
+            w.cosNumber || "—",
+            w.branch,
+            formatDate(w.visaExpiry),
+            d === null ? "—" : d < 0 ? `Expired (${Math.abs(d)}d)` : `${d}d`,
+            w.rightToWorkVerified ? "Verified" : "Pending",
+            w.visaStatus,
+          ];
+        });
+
+      return {
+        title: "Worker Compliance & Visa Expiry Report",
+        subtitle: `Comprehensive snapshot of ZK Brothers sponsored workforce (${rows.length} records)`,
+        columns: [
+          "Code",
+          "Worker Name",
+          "Nationality",
+          "Visa Route",
+          "CoS #",
+          "Branch",
+          "Visa Expiry",
+          "Days Left",
+          "RTW",
+          "Status",
+        ],
+        rows,
+        summaryCards: [
+          { label: "Total Workers", value: String(workers.length) },
+          {
+            label: "Expiring ≤90d",
+            value: String(
+              workers.filter((w) => {
+                const d = getDaysUntilExpiry(w.visaExpiry);
+                return d !== null && d <= 90;
+              }).length
+            ),
+          },
+          {
+            label: "RTW Verified",
+            value: String(workers.filter((w) => w.rightToWorkVerified).length),
+          },
+          {
+            label: "Payroll (GBP)",
+            value: formatCurrencyGbp(
+              workers.reduce((s, w) => s + (w.salaryGbp || 0), 0)
+            ),
+          },
+        ],
+      };
+    }
+
+    if (reportType === "cos") {
+      const rows = cosAllocations
+        .filter((c) => {
+          if (branchFilter !== "All" && c.branch !== branchFilter) return false;
+          if (q) {
+            const hay = `${c.cosNumber} ${c.workerName} ${c.jobTitle} ${c.cosType}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        })
+        .map((c) => [
+          c.cosNumber,
+          c.cosType,
+          c.workerName || "Unassigned",
+          `${c.jobTitle} (${c.socCode})`,
+          c.branch,
+          formatCurrencyGbp(c.salaryGbp),
+          formatDate(c.issueDate),
+          formatDate(c.expiryDate),
+          c.status,
+        ]);
+
+      return {
+        title: "Certificate of Sponsorship (CoS) Allocation Report",
+        subtitle: `Allocation year ${quotaSettings.allocationYear} · Defined Cap ${quotaSettings.definedQuotaTotal} / Undefined Cap ${quotaSettings.undefinedQuotaTotal}`,
+        columns: [
+          "CoS #",
+          "Type",
+          "Worker",
+          "Job Role (SOC)",
+          "Branch",
+          "Salary",
+          "Issued",
+          "Expiry",
+          "Status",
+        ],
+        rows,
+        summaryCards: [
+          { label: "Total CoS", value: String(cosAllocations.length) },
+          {
+            label: "Defined Used",
+            value: `${cosAllocations.filter((c) => c.cosType === "Defined" && ["Assigned", "Used"].includes(c.status)).length}/${quotaSettings.definedQuotaTotal}`,
+          },
+          {
+            label: "Undefined Used",
+            value: `${cosAllocations.filter((c) => c.cosType === "Undefined" && ["Assigned", "Used"].includes(c.status)).length}/${quotaSettings.undefinedQuotaTotal}`,
+          },
+          {
+            label: "Available",
+            value: String(cosAllocations.filter((c) => c.status === "Available").length),
+          },
+        ],
+      };
+    }
+
+    if (reportType === "applications") {
+      const rows = applications
+        .filter((a) => {
+          if (q) {
+            const hay = `${a.referenceNumber} ${a.workerName} ${a.visaRoute} ${a.status}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        })
+        .map((a) => [
+          a.referenceNumber,
+          a.workerName,
+          a.applicationType,
+          a.visaRoute,
+          a.cosNumber || "—",
+          a.priority,
+          formatDate(a.targetDate),
+          a.assignedOfficer,
+          a.status,
+        ]);
+
+      return {
+        title: "UKVI Visa Applications Pipeline Report",
+        subtitle: `Application status, SLA targets, and officer assignments (${rows.length} cases)`,
+        columns: [
+          "Ref #",
+          "Worker",
+          "Application Type",
+          "Route",
+          "CoS #",
+          "Priority",
+          "Target Date",
+          "Officer",
+          "Stage",
+        ],
+        rows,
+        summaryCards: [
+          { label: "Total Cases", value: String(applications.length) },
+          {
+            label: "At UKVI",
+            value: String(applications.filter((a) => a.status === "Submitted to UKVI").length),
+          },
+          {
+            label: "Approved",
+            value: String(applications.filter((a) => a.status === "Approved").length),
+          },
+          {
+            label: "Draft / Review",
+            value: String(
+              applications.filter((a) =>
+                ["Draft", "Document Review", "CoS Assigned"].includes(a.status)
+              ).length
+            ),
+          },
+        ],
+      };
+    }
+
+    if (reportType === "documents") {
+      const rows = documents
+        .filter((d) => {
+          if (q) {
+            const hay = `${d.workerName} ${d.docType} ${d.fileName}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        })
+        .map((d) => [
+          d.workerName,
+          d.docType,
+          d.fileName,
+          d.format.toUpperCase(),
+          d.expiryDate ? formatDate(d.expiryDate) : "No Expiry",
+          d.uploadedByName,
+          formatDateTime(d.uploadedAt),
+          d.verified ? "Verified" : "Pending",
+        ]);
+
+      return {
+        title: "Document Vault Compliance Report",
+        subtitle: `Worker compliance document vault records (${rows.length} files)`,
+        columns: [
+          "Worker",
+          "Category",
+          "File Name",
+          "Format",
+          "Doc Expiry",
+          "Uploaded By",
+          "Uploaded At",
+          "Verification",
+        ],
+        rows,
+        summaryCards: [
+          { label: "Total Files", value: String(documents.length) },
+          {
+            label: "Verified",
+            value: String(documents.filter((d) => d.verified).length),
+          },
+          {
+            label: "Unverified",
+            value: String(documents.filter((d) => !d.verified).length),
+          },
+          {
+            label: "Workers Covered",
+            value: String(new Set(documents.map((d) => d.workerId)).size),
+          },
+        ],
+      };
+    }
+
+    // audit
+    const rows = auditLogs
+      .filter((l) => {
+        if (q) {
+          const hay = `${l.actorName} ${l.action} ${l.entityName} ${l.details}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .map((l) => [
+        formatDateTime(l.createdAt),
+        l.actorName,
+        l.actorRole,
+        l.action,
+        l.entityType,
+        l.entityName,
+        l.details,
+      ]);
+
+    return {
+      title: "System Security & Audit Trail Report",
+      subtitle: `Immutable compliance activity history (${rows.length} events)`,
+      columns: [
+        "Timestamp",
+        "Actor",
+        "Role",
+        "Action",
+        "Entity Type",
+        "Entity",
+        "Details",
+      ],
+      rows,
+      summaryCards: [
+        { label: "Audit Events", value: String(auditLogs.length) },
+        {
+          label: "Alerts Sent",
+          value: String(auditLogs.filter((l) => l.action === "DISPATCH_ALERT").length),
+        },
+        {
+          label: "Approvals",
+          value: String(auditLogs.filter((l) => l.action === "APPROVE").length),
+        },
+        {
+          label: "Exports",
+          value: String(auditLogs.filter((l) => l.action === "EXPORT").length),
+        },
+      ],
+    };
+  }, [
+    reportType,
+    branchFilter,
+    localSearch,
+    globalSearch,
+    workers,
+    cosAllocations,
+    applications,
+    documents,
+    auditLogs,
+    quotaSettings,
+  ]);
+
+  const sortedRows = useMemo(() => {
+    const colIdx = Number(sortField.replace("col", "")) || 0;
+    const dir = sortDir === "asc" ? 1 : -1;
+    return [...reportPayload.rows].sort((a, b) =>
+      String(a[colIdx] ?? "").localeCompare(String(b[colIdx] ?? "")) * dir
+    );
+  }, [reportPayload.rows, sortField, sortDir]);
+
+  const paginatedRows = useMemo(() => {
+    const start = (page - 1) * pageSize;
+    return sortedRows.slice(start, start + pageSize);
+  }, [sortedRows, page, pageSize]);
+
+  const handleSort = (field: string) => {
+    if (sortField === field) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    else {
+      setSortField(field);
+      setSortDir("asc");
+    }
+    setPage(1);
+  };
+
+  const handleExportPdf = async () => {
+    if (!actor) return;
+    setExporting("pdf");
+    try {
+      await exportReportToPdf({
+        title: reportPayload.title,
+        subtitle: reportPayload.subtitle,
+        generatedBy: `${actor.name} (${actor.role})`,
+        summaryCards: reportPayload.summaryCards,
+        columns: reportPayload.columns,
+        rows: sortedRows,
+        fileName: `zkbrothers-${reportType}-report-${new Date().toISOString().slice(0, 10)}.pdf`,
+      });
+      await writeAuditLog(actor, {
+        action: "EXPORT",
+        entityType: "Report",
+        entityId: reportType,
+        entityName: reportPayload.title,
+        details: `Exported PDF report (${sortedRows.length} rows)`,
+      });
+      pushToast("success", "Branded PDF compliance report downloaded.");
+    } catch (err) {
+      pushToast("error", err instanceof Error ? err.message : "PDF export failed.");
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const handleExportExcel = async () => {
+    if (!actor) return;
+    setExporting("excel");
+    try {
+      await exportReportToExcel({
+        title: reportPayload.title,
+        generatedBy: `${actor.name} (${actor.role})`,
+        fileName: `zkbrothers-${reportType}-report-${new Date().toISOString().slice(0, 10)}.xlsx`,
+        sheets: [
+          {
+            sheetName: reportType.toUpperCase(),
+            columns: reportPayload.columns,
+            rows: sortedRows,
+          },
+          {
+            sheetName: "Summary Metrics",
+            columns: ["Metric", "Value"],
+            rows: reportPayload.summaryCards.map((c) => [c.label, c.value]),
+          },
+        ],
+      });
+      await writeAuditLog(actor, {
+        action: "EXPORT",
+        entityType: "Report",
+        entityId: reportType,
+        entityName: reportPayload.title,
+        details: `Exported Excel workbook (${sortedRows.length} rows)`,
+      });
+      pushToast("success", "Formatted Excel (.xlsx) workbook downloaded.");
+    } catch (err) {
+      pushToast("error", err instanceof Error ? err.message : "Excel export failed.");
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const handleExportCsv = async () => {
+    if (!actor) return;
+    const escape = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const csv = [
+      reportPayload.columns.map(escape).join(","),
+      ...sortedRows.map((row) => row.map(escape).join(",")),
+    ].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `zkbrothers-${reportType}-report-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    await writeAuditLog(actor, {
+      action: "EXPORT",
+      entityType: "Report",
+      entityId: reportType,
+      entityName: reportPayload.title,
+      details: `Exported CSV report (${sortedRows.length} rows)`,
+    });
+    pushToast("success", "CSV compliance report downloaded.");
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-xl font-bold text-[#1a365d] sm:text-2xl">
+            Compliance Reports &amp; Exports
+          </h1>
+          <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">
+            Generate UKVI audit-ready reports with instant PDF and multi-sheet Excel
+            (.xlsx) exports.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2 no-print">
+          <button
+            type="button"
+            onClick={() => void handleExportPdf()}
+            disabled={exporting !== null}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#1a365d] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#13294b] disabled:opacity-60"
+          >
+            <FileText className="h-4 w-4 text-[#d4af37]" />
+            {exporting === "pdf" ? "Generating PDF..." : "Export PDF"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleExportExcel()}
+            disabled={exporting !== null}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+          >
+            <FileSpreadsheet className="h-4 w-4" />
+            {exporting === "excel" ? "Building Excel..." : "Export Excel"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleExportCsv()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Download className="h-4 w-4 text-[#1a365d]" />
+            CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Printer className="h-4 w-4" />
+            Print
+          </button>
+        </div>
+      </div>
+
+      {/* Report Tabs */}
+      <div className="flex flex-wrap gap-2 no-print">
+        {(
+          [
+            ["workers", "Workers & Visa Expiry"],
+            ["cos", "CoS Quota & Allocations"],
+            ["applications", "Applications Pipeline"],
+            ["documents", "Document Vault"],
+            ["audit", "Security Audit Logs"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => {
+              setReportType(id);
+              setPage(1);
+              setSortField("col0");
+            }}
+            className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+              reportType === id
+                ? "bg-[#1a365d] text-white shadow-xs"
+                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Summary Cards */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {reportPayload.summaryCards.map((c) => (
+          <div key={c.label} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
+              {c.label}
+            </div>
+            <div className="mt-1 text-2xl font-bold text-[#1a365d] tabular-nums">
+              {c.value}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Filter Bar */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center no-print">
+        <div className="relative flex-1">
+          <Download className="hidden" />
+          <input
+            type="search"
+            value={localSearch}
+            onChange={(e) => {
+              setLocalSearch(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Filter report rows..."
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs focus:border-[#1a365d] focus:bg-white focus:outline-none"
+          />
+        </div>
+        {(reportType === "workers" || reportType === "cos") && (
+          <select
+            value={branchFilter}
+            onChange={(e) => {
+              setBranchFilter(e.target.value);
+              setPage(1);
+            }}
+            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+          >
+            <option value="All">All Branches</option>
+            {BRANCHES.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      {/* Report Table */}
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+        {paginatedRows.length === 0 ? (
+          <div className="p-12 text-center">
+            <BarChart3 className="mx-auto h-10 w-10 text-slate-300" />
+            <p className="mt-2 text-sm font-semibold text-slate-800">
+              No records in this report view
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50/90">
+                  <tr>
+                    {reportPayload.columns.map((col, idx) => (
+                      <th key={col} className="px-4 py-3 whitespace-nowrap">
+                        <SortHeader
+                          label={col}
+                          field={`col${idx}`}
+                          sortField={sortField}
+                          sortDir={sortDir}
+                          onSort={handleSort}
+                        />
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {paginatedRows.map((row, rIdx) => (
+                    <tr key={rIdx} className="hover:bg-slate-50/80">
+                      {row.map((cell, cIdx) => {
+                        const isLast = cIdx === row.length - 1;
+                        return (
+                          <td key={cIdx} className="px-4 py-3 whitespace-nowrap">
+                            {isLast && reportType !== "audit" ? (
+                              <StatusBadge label={String(cell)} />
+                            ) : (
+                              <span className={cIdx === 0 ? "font-semibold text-slate-900" : "text-slate-700"}>
+                                {String(cell)}
+                              </span>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="divide-y divide-slate-200 md:hidden">
+              {paginatedRows.map((row, rIdx) => (
+                <div key={rIdx} className="p-4 space-y-1.5 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-semibold text-slate-900">
+                      {String(row[1] ?? row[0])}
+                    </span>
+                    <StatusBadge label={String(row[row.length - 1])} />
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-slate-600">
+                    {reportPayload.columns.slice(0, -1).map((col, i) => (
+                      <div key={col} className="truncate">
+                        <span className="text-slate-400">{col}: </span>
+                        <span className="font-medium text-slate-700">{String(row[i] ?? "—")}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+        <Pagination
+          page={page}
+          pageSize={pageSize}
+          totalItems={sortedRows.length}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
+      </div>
+
+      <ToastStack
+        toasts={toasts}
+        onDismiss={(id) => setToasts((p) => p.filter((t) => t.id !== id))}
+      />
+    </div>
+  );
+}

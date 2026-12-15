@@ -1,0 +1,128 @@
+import { z } from "zod";
+
+export const workerSchema = z.object({
+  employeeCode: z.string().trim().min(2, "Employee code is required"),
+  fullName: z.string().trim().min(2, "Full name must be at least 2 characters"),
+  email: z.string().trim().email("Enter a valid email address"),
+  phone: z.string().trim().min(6, "Phone number is required"),
+  nationality: z.string().trim().min(2, "Nationality is required"),
+  dateOfBirth: z.string().min(4, "Date of birth is required"),
+  passportNumber: z.string().trim().min(4, "Passport number is required"),
+  passportExpiry: z.string().min(4, "Passport expiry date is required"),
+  visaType: z.enum([
+    "Skilled Worker",
+    "Global Business Mobility",
+    "Seasonal Worker",
+    "Scale-up Worker",
+    "Health & Care Worker",
+    "Graduate Route",
+  ]),
+  visaNumber: z.string().trim().min(3, "Visa / BRP / eVisa reference is required"),
+  visaStatus: z.enum([
+    "Active",
+    "Expiring Soon",
+    "Expired",
+    "Pending Renewal",
+    "Suspended",
+  ]),
+  visaIssueDate: z.string().min(4, "Visa issue date is required"),
+  visaExpiry: z.string().min(4, "Visa expiry date is required"),
+  cosNumber: z.string().trim().optional().default(""),
+  cosId: z.string().trim().optional().default(""),
+  jobTitle: z.string().trim().min(2, "Job title is required"),
+  socCode: z.string().trim().min(4, "4-digit UK SOC code is required"),
+  salaryGbp: z.coerce.number().min(0, "Salary must be a positive number"),
+  branch: z.string().trim().min(2, "Branch is required"),
+  department: z.string().trim().min(2, "Department is required"),
+  rightToWorkVerified: z.boolean().default(false),
+  notes: z.string().optional().default(""),
+});
+
+export const cosSchema = z.object({
+  cosNumber: z.string().trim().min(5, "CoS reference number is required"),
+  cosType: z.enum(["Defined", "Undefined"]),
+  status: z.enum([
+    "Draft",
+    "Available",
+    "Assigned",
+    "Used",
+    "Expired",
+    "Withdrawn",
+  ]),
+  workerId: z.string().optional().default(""),
+  workerName: z.string().optional().default(""),
+  jobTitle: z.string().trim().min(2, "Job title is required"),
+  socCode: z.string().trim().min(4, "SOC code is required"),
+  salaryGbp: z.coerce.number().min(0, "Salary must be non-negative"),
+  branch: z.string().trim().min(2, "Branch is required"),
+  issueDate: z.string().min(4, "Issue date is required"),
+  expiryDate: z.string().min(4, "Expiry date is required"),
+  workStartDate: z.string().optional().default(""),
+  workEndDate: z.string().optional().default(""),
+  notes: z.string().optional().default(""),
+});
+
+export const applicationSchema = z.object({
+  referenceNumber: z.string().trim().min(3, "Reference number is required"),
+  workerId: z.string().min(1, "Select a worker"),
+  workerName: z.string().min(1),
+  workerEmail: z.string().email(),
+  visaRoute: z.enum([
+    "Skilled Worker",
+    "Global Business Mobility",
+    "Seasonal Worker",
+    "Scale-up Worker",
+    "Health & Care Worker",
+    "Graduate Route",
+  ]),
+  applicationType: z.enum([
+    "New Entry Clearance",
+    "Visa Extension",
+    "Change of Employment",
+    "Dependent Visa",
+  ]),
+  cosNumber: z.string().optional().default(""),
+  priority: z.enum(["Standard", "Priority", "Super Priority"]),
+  status: z.enum([
+    "Draft",
+    "Document Review",
+    "CoS Assigned",
+    "Submitted to UKVI",
+    "Approved",
+    "Rejected",
+    "Withdrawn",
+  ]),
+  targetDate: z.string().min(4, "Target decision date is required"),
+  submittedDate: z.string().optional().default(""),
+  decisionDate: z.string().optional().default(""),
+  assignedOfficer: z.string().trim().min(2, "Assigned officer is required"),
+  reviewNotes: z.string().optional().default(""),
+});
+
+export const manualAlertSchema = z.object({
+  recipientEmail: z.string().trim().email("Valid recipient email required"),
+  ccEmail: z.string().trim().email("Valid CC email required").optional().or(z.literal("")),
+  subject: z.string().trim().min(3, "Subject is required"),
+  message: z.string().trim().min(10, "Message body must be at least 10 characters"),
+  workerId: z.string().optional().default(""),
+  workerName: z.string().optional().default("Team Notification"),
+});
+
+export const orgSettingsSchema = z.object({
+  companyName: z.string().trim().min(2),
+  legalEntity: z.string().trim().min(2),
+  website: z.string().trim().url("Enter valid website URL"),
+  sponsorLicenceNumber: z.string().trim().min(3),
+  authorisingOfficer: z.string().trim().min(2),
+  contactEmail: z.string().trim().email(),
+  contactPhone: z.string().trim().min(6),
+  ukAddress: z.string().trim().min(5),
+  intlAddress: z.string().trim().min(5),
+});
+
+export const quotaSettingsSchema = z.object({
+  definedQuotaTotal: z.coerce.number().int().min(0).max(5000),
+  undefinedQuotaTotal: z.coerce.number().int().min(0).max(5000),
+  allocationYear: z.string().trim().min(4),
+  licenceExpiryDate: z.string().min(4),
+});

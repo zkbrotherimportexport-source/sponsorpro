@@ -1,0 +1,275 @@
+export type UserRole = "Admin" | "Manager" | "Staff";
+
+export interface TeamUser {
+  uid: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  department: string;
+  phone: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type VisaStatus =
+  | "Active"
+  | "Expiring Soon"
+  | "Expired"
+  | "Pending Renewal"
+  | "Suspended";
+
+export type VisaType =
+  | "Skilled Worker"
+  | "Global Business Mobility"
+  | "Seasonal Worker"
+  | "Scale-up Worker"
+  | "Health & Care Worker"
+  | "Graduate Route";
+
+export interface Worker {
+  id: string;
+  employeeCode: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  nationality: string;
+  dateOfBirth: string;
+  passportNumber: string;
+  passportExpiry: string;
+  visaType: VisaType;
+  visaNumber: string;
+  visaStatus: VisaStatus;
+  visaIssueDate: string;
+  visaExpiry: string;
+  cosNumber: string;
+  cosId: string;
+  jobTitle: string;
+  socCode: string;
+  salaryGbp: number;
+  branch: string;
+  department: string;
+  rightToWorkVerified: boolean;
+  remindersSent: Record<string, string>;
+  notes: string;
+  createdBy: string;
+  updatedBy?: string;
+  updatedByName?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type DocumentType =
+  | "Passport"
+  | "Visa / eVisa / BRP"
+  | "Certificate of Sponsorship (CoS)"
+  | "Employment Contract"
+  | "Right to Work Check"
+  | "Qualification / English Cert"
+  | "Other";
+
+export interface WorkerDocument {
+  id: string;
+  workerId: string;
+  workerName: string;
+  docType: DocumentType;
+  fileName: string;
+  publicId: string;
+  secureUrl: string;
+  format: string;
+  bytes: number;
+  resourceType: string;
+  expiryDate: string;
+  verified: boolean;
+  uploadedBy: string;
+  uploadedByName: string;
+  uploadedAt: string;
+  notes: string;
+}
+
+export type CosType = "Defined" | "Undefined";
+
+export type CosStatus =
+  | "Draft"
+  | "Available"
+  | "Assigned"
+  | "Used"
+  | "Expired"
+  | "Withdrawn";
+
+export interface CosAllocation {
+  id: string;
+  cosNumber: string;
+  cosType: CosType;
+  status: CosStatus;
+  workerId: string;
+  workerName: string;
+  jobTitle: string;
+  socCode: string;
+  salaryGbp: number;
+  branch: string;
+  issueDate: string;
+  expiryDate: string;
+  workStartDate: string;
+  workEndDate: string;
+  assignedBy: string;
+  createdBy?: string;
+  updatedBy?: string;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ApplicationStage =
+  | "Draft"
+  | "Document Review"
+  | "CoS Assigned"
+  | "Submitted to UKVI"
+  | "Approved"
+  | "Rejected"
+  | "Withdrawn";
+
+export type ApplicationPriority = "Standard" | "Priority" | "Super Priority";
+
+export interface ApplicationChecklist {
+  passportVerified: boolean;
+  cosAssigned: boolean;
+  contractSigned: boolean;
+  englishMet: boolean;
+  salaryCompliant: boolean;
+  maintenanceMet: boolean;
+}
+
+export interface StageEvent {
+  stage: ApplicationStage;
+  actorName: string;
+  actorRole: UserRole;
+  note: string;
+  timestamp: string;
+}
+
+export interface ApplicationRecord {
+  id: string;
+  referenceNumber: string;
+  workerId: string;
+  workerName: string;
+  workerEmail: string;
+  visaRoute: VisaType;
+  applicationType: "New Entry Clearance" | "Visa Extension" | "Change of Employment" | "Dependent Visa";
+  cosNumber: string;
+  priority: ApplicationPriority;
+  status: ApplicationStage;
+  targetDate: string;
+  submittedDate: string;
+  decisionDate: string;
+  assignedOfficer: string;
+  checklist: ApplicationChecklist;
+  reviewNotes: string;
+  stageHistory: StageEvent[];
+  createdBy: string;
+  updatedBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type AlertThreshold =
+  | "90d"
+  | "60d"
+  | "30d"
+  | "7d"
+  | "expired"
+  | "manual"
+  | "application";
+
+export interface AlertRecord {
+  id: string;
+  workerId: string;
+  workerName: string;
+  recipientEmail: string;
+  ccEmail: string;
+  threshold: AlertThreshold;
+  daysRemaining: number | null;
+  subject: string;
+  messagePreview: string;
+  channel: "Email" | "Email (Brevo)" | "In-App";
+  status: "Sent" | "Failed" | "Acknowledged";
+  messageId: string;
+  errorMessage: string;
+  sentBy: string;
+  sentByName: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export type AuditAction =
+  | "CREATE"
+  | "UPDATE"
+  | "DELETE"
+  | "APPROVE"
+  | "REJECT"
+  | "UPLOAD"
+  | "DISPATCH_ALERT"
+  | "EXPORT"
+  | "SEED"
+  | "ROLE_CHANGE"
+  | "LOGIN";
+
+export interface AuditLog {
+  id: string;
+  actorUid: string;
+  actorName: string;
+  actorEmail: string;
+  actorRole: UserRole;
+  action: AuditAction;
+  entityType:
+    | "Worker"
+    | "Document"
+    | "CoS"
+    | "Application"
+    | "Alert"
+    | "Settings"
+    | "User"
+    | "Report"
+    | "System";
+  entityId: string;
+  entityName: string;
+  details: string;
+  createdAt: string;
+}
+
+export interface OrgSettings {
+  companyName: string;
+  legalEntity: string;
+  website: string;
+  sponsorLicenceNumber: string;
+  authorisingOfficer: string;
+  contactEmail: string;
+  contactPhone: string;
+  ukAddress: string;
+  intlAddress: string;
+  updatedAt: string;
+}
+
+export interface QuotaSettings {
+  definedQuotaTotal: number;
+  undefinedQuotaTotal: number;
+  allocationYear: string;
+  licenceExpiryDate: string;
+  updatedAt: string;
+}
+
+export interface IntegrationSettings {
+  cloudinaryCloudName: string;
+  cloudinaryUploadPreset: string;
+  cloudinaryFolder: string;
+  brevoSenderName: string;
+  brevoSenderEmail: string;
+  brevoComplianceCcEmail: string;
+  autoThresholds: {
+    days90: boolean;
+    days60: boolean;
+    days30: boolean;
+    days7: boolean;
+  };
+  updatedAt: string;
+}

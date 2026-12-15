@@ -1,0 +1,206 @@
+"use client";
+
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { useAuth } from "./AuthContext";
+import {
+  subscribeCollection,
+  subscribeSettingsDoc,
+} from "@/lib/firebase/firestore-service";
+import {
+  DEFAULT_INTEGRATION_SETTINGS,
+  DEFAULT_ORG_SETTINGS,
+  DEFAULT_QUOTA_SETTINGS,
+} from "@/lib/constants";
+import type {
+  AlertRecord,
+  ApplicationRecord,
+  AuditLog,
+  CosAllocation,
+  IntegrationSettings,
+  OrgSettings,
+  QuotaSettings,
+  TeamUser,
+  Worker,
+  WorkerDocument,
+} from "@/types";
+
+interface DataContextValue {
+  workers: Worker[];
+  documents: WorkerDocument[];
+  cosAllocations: CosAllocation[];
+  applications: ApplicationRecord[];
+  alerts: AlertRecord[];
+  auditLogs: AuditLog[];
+  teamUsers: TeamUser[];
+  orgSettings: OrgSettings;
+  quotaSettings: QuotaSettings;
+  integrationSettings: IntegrationSettings;
+  syncing: boolean;
+  syncError: string | null;
+  globalSearch: string;
+  setGlobalSearch: (val: string) => void;
+  retrySync: () => void;
+}
+
+const DataContext = createContext<DataContextValue | null>(null);
+
+export function DataProvider({ children }: { children: React.ReactNode }) {
+  const { firebaseUser, profile } = useAuth();
+  const [workers, setWorkers] = useState<Worker[]>([]);
+  const [documents, setDocuments] = useState<WorkerDocument[]>([]);
+  const [cosAllocations, setCosAllocations] = useState<CosAllocation[]>([]);
+  const [applications, setApplications] = useState<ApplicationRecord[]>([]);
+  const [alerts, setAlerts] = useState<AlertRecord[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [teamUsers, setTeamUsers] = useState<TeamUser[]>([]);
+  const [orgSettings, setOrgSettings] = useState<OrgSettings>(DEFAULT_ORG_SETTINGS);
+  const [quotaSettings, setQuotaSettings] = useState<QuotaSettings>(DEFAULT_QUOTA_SETTINGS);
+  const [integrationSettings, setIntegrationSettings] = useState<IntegrationSettings>(
+    DEFAULT_INTEGRATION_SETTINGS
+  );
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [globalSearch, setGlobalSearch] = useState("");
+  const [retryCounter, setRetryCounter] = useState(0);
+
+  const retrySync = useCallback(() => {
+    setSyncError(null);
+    setRetryCounter((c) => c + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!firebaseUser || !profile?.active) {
+      setWorkers([]);
+      setDocuments([]);
+      setCosAllocations([]);
+      setApplications([]);
+      setAlerts([]);
+      setAuditLogs([]);
+      setTeamUsers([]);
+      setSyncing(false);
+      return;
+    }
+
+    setSyncing(true);
+    setSyncError(null);
+
+    const handleErr = (err: Error) => {
+      if (err.message.toLowerCase().includes("insufficient permissions")) {
+        setSyncError(
+          "Unable to sync records due to account permission restrictions."
+        );
+      } else {
+        setSyncError(err.message);
+      }
+      setSyncing(false);
+    };
+
+    const unsubs = [
+      subscribeCollection<Worker>(
+        "workers",
+        "updatedAt",
+        (rows) => {
+          setWorkers(rows);
+          setSyncing(false);
+        },
+        handleErr
+      ),
+      subscribeCollection<WorkerDocument>(
+        "documents",
+        "uploadedAt",
+        setDocuments,
+        handleErr
+      ),
+      subscribeCollection<CosAllocation>(
+        "cosAllocations",
+        "updatedAt",
+        setCosAllocations,
+        handleErr
+      ),
+      subscribeCollection<ApplicationRecord>(
+        "applications",
+        "updatedAt",
+        setApplications,
+        handleErr
+      ),
+      subscribeCollection<AlertRecord>(
+        "alerts",
+        "createdAt",
+        setAlerts,
+        handleErr
+      ),
+      subscribeCollection<AuditLog>(
+        "auditLogs",
+        "createdAt",
+        setAuditLogs,
+        handleErr,
+        250
+      ),
+      subscribeSettingsDoc<OrgSettings>(
+        "organization",
+        DEFAULT_ORG_SETTINGS,
+        setOrgSettings,
+        handleErr
+      ),
+      subscribeSettingsDoc<QuotaSettings>(
+        "quotas",
+        DEFAULT_QUOTA_SETTINGS,
+        setQuotaSettings,
+        handleErr
+      ),
+      subscribeSettingsDoc<IntegrationSettings>(
+        "integrations",
+        DEFAULT_INTEGRATION_SETTINGS,
+        setIntegrationSettings,
+        handleErr
+      ),
+    ];
+
+    if (profile.role === "Admin" || profile.role === "Manager") {
+      unsubs.push(
+        subscribeCollection<TeamUser>(
+          "users",
+          "createdAt",
+          setTeamUsers,
+          () => {}
+        )
+      );
+    } else {
+      setTeamUsers([profile]);
+    }
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [firebaseUser, profile, retryCounter]);
+
+  return (
+    <DataContext.Provider
+      value={{
+        workers,
+        documents,
+        cosAllocations,
+        applications,
+        alerts,
+        auditLogs,
+        teamUsers,
+        orgSettings,
+        quotaSettings,
+        integrationSettings,
+        syncing,
+        syncError,
+        globalSearch,
+        setGlobalSearch,
+        retrySync,
+      }}
+    >
+      {children}
+    </DataContext.Provider>
+  );
+}
+
+export function useData() {
+  const ctx = useContext(DataContext);
+  if (!ctx) throw new Error("useData must be used inside DataProvider");
+  return ctx;
+}

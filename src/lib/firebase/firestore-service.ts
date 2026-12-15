@@ -1,0 +1,829 @@
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type Unsubscribe,
+  onSnapshot,
+} from "firebase/firestore";
+import { db } from "./client";
+import type {
+  AlertRecord,
+  ApplicationRecord,
+  AuditAction,
+  AuditLog,
+  CosAllocation,
+  IntegrationSettings,
+  OrgSettings,
+  QuotaSettings,
+  TeamUser,
+  UserRole,
+  Worker,
+  WorkerDocument,
+} from "@/types";
+import {
+  DEFAULT_INTEGRATION_SETTINGS,
+  DEFAULT_ORG_SETTINGS,
+  DEFAULT_QUOTA_SETTINGS,
+} from "@/lib/constants";
+
+export interface ActorMeta {
+  uid: string;
+  name: string;
+  email: string;
+  role: UserRole;
+}
+
+export async function writeAuditLog(
+  actor: ActorMeta,
+  entry: {
+    action: AuditAction;
+    entityType: AuditLog["entityType"];
+    entityId: string;
+    entityName: string;
+    details: string;
+  }
+) {
+  await addDoc(collection(db, "auditLogs"), {
+    actorUid: actor.uid,
+    actorName: actor.name,
+    actorEmail: actor.email,
+    actorRole: actor.role,
+    action: entry.action,
+    entityType: entry.entityType,
+    entityId: entry.entityId,
+    entityName: entry.entityName,
+    details: entry.details,
+    createdAt: new Date().toISOString(),
+    serverTs: serverTimestamp(),
+  });
+}
+
+// ---------- User & Bootstrap Helpers ----------
+
+export async function getUserProfile(uid: string): Promise<TeamUser | null> {
+  const snap = await getDoc(doc(db, "users", uid));
+  if (!snap.exists()) return null;
+  return { ...(snap.data() as TeamUser), uid: snap.id };
+}
+
+export async function isBootstrapClaimed(): Promise<boolean> {
+  const snap = await getDoc(doc(db, "metadata", "bootstrap"));
+  return snap.exists();
+}
+
+export async function createOrBootstrapUserProfile(params: {
+  uid: string;
+  email: string;
+  fullName: string;
+  department?: string;
+  phone?: string;
+}): Promise<TeamUser> {
+  const existing = await getUserProfile(params.uid);
+  if (existing) return existing;
+
+  const claimed = await isBootstrapClaimed();
+  const now = new Date().toISOString();
+  const role: UserRole = claimed ? "Staff" : "Admin";
+
+  const rawName = (params.fullName || params.email.split("@")[0] || "ZK User").trim();
+  const safeName = rawName.length >= 2 ? rawName : `${rawName} User`;
+
+  const profile: TeamUser = {
+    uid: params.uid,
+    email: params.email.trim().toLowerCase(),
+    fullName: safeName,
+    role,
+    department: params.department?.trim() || "Compliance & Operations",
+    phone: params.phone?.trim() || "",
+    active: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  if (!claimed) {
+    const batch = writeBatch(db);
+    batch.set(doc(db, "users", params.uid), profile);
+    batch.set(doc(db, "metadata", "bootstrap"), {
+      claimedByUid: params.uid,
+      claimedByEmail: profile.email,
+      claimedAt: now,
+    });
+    batch.set(doc(db, "settings", "organization"), DEFAULT_ORG_SETTINGS, { merge: true });
+    batch.set(doc(db, "settings", "quotas"), DEFAULT_QUOTA_SETTINGS, { merge: true });
+    batch.set(doc(db, "settings", "integrations"), DEFAULT_INTEGRATION_SETTINGS, { merge: true });
+    await batch.commit();
+  } else {
+    await setDoc(doc(db, "users", params.uid), profile);
+  }
+
+  return profile;
+}
+
+export async function updateOwnUserProfile(
+  uid: string,
+  updates: { fullName: string; department: string; phone: string },
+  actor: ActorMeta
+): Promise<void> {
+  await updateDoc(doc(db, "users", uid), {
+    fullName: updates.fullName.trim(),
+    department: updates.department.trim(),
+    phone: updates.phone.trim(),
+    updatedAt: new Date().toISOString(),
+  });
+  await writeAuditLog(actor, {
+    action: "UPDATE",
+    entityType: "User",
+    entityId: uid,
+    entityName: updates.fullName.trim(),
+    details: "Updated own user profile details",
+  });
+}
+
+// ---------- Duplicate & Quota Validators ----------
+
+async function assertNoDuplicateWorker(
+  candidate: { employeeCode: string; passportNumber: string; email: string },
+  excludeId?: string
+): Promise<void> {
+  const code = candidate.employeeCode.trim().toUpperCase();
+  const passport = candidate.passportNumber.trim().toUpperCase();
+  const email = candidate.email.trim().toLowerCase();
+
+  const allSnap = await getDocs(collection(db, "workers"));
+  for (const d of allSnap.docs) {
+    if (excludeId && d.id === excludeId) continue;
+    const w = d.data() as Worker;
+    if ((w.employeeCode || "").trim().toUpperCase() === code) {
+      throw new Error(`Duplicate employee code: "${code}" is already assigned to ${w.fullName}.`);
+    }
+    if ((w.passportNumber || "").trim().toUpperCase() === passport) {
+      throw new Error(`Duplicate passport number: "${passport}" already exists on ${w.fullName}.`);
+    }
+    if ((w.email || "").trim().toLowerCase() === email) {
+      throw new Error(`Duplicate worker email: "${email}" is already registered to ${w.fullName}.`);
+    }
+  }
+}
+
+async function assertValidCosAndQuota(
+  candidate: {
+    cosNumber: string;
+    cosType: CosAllocation["cosType"];
+    status: CosAllocation["status"];
+    workerId: string;
+  },
+  excludeCosId?: string
+): Promise<void> {
+  const cosRefUpper = candidate.cosNumber.trim().toUpperCase();
+  const [cosSnap, quotaSnap] = await Promise.all([
+    getDocs(collection(db, "cosAllocations")),
+    getDoc(doc(db, "settings", "quotas")),
+  ]);
+
+  let activeCountOfType = 0;
+  for (const d of cosSnap.docs) {
+    const existing = d.data() as CosAllocation;
+    if (d.id !== excludeCosId) {
+      if ((existing.cosNumber || "").trim().toUpperCase() === cosRefUpper) {
+        throw new Error(`Duplicate CoS reference: "${cosRefUpper}" already exists.`);
+      }
+      if (
+        candidate.workerId &&
+        existing.workerId === candidate.workerId &&
+        (existing.status === "Assigned" || existing.status === "Used") &&
+        (candidate.status === "Assigned" || candidate.status === "Used")
+      ) {
+        // Allowed only if replacing/updating, warn when duplicate active CoS is assigned to same worker
+        if (existing.cosNumber !== cosRefUpper && existing.status === "Assigned") {
+          throw new Error(
+            `Worker already holds an active Assigned CoS (${existing.cosNumber}). Mark it Used or Withdrawn first.`
+          );
+        }
+      }
+      if (
+        existing.cosType === candidate.cosType &&
+        (existing.status === "Assigned" || existing.status === "Used")
+      ) {
+        activeCountOfType++;
+      }
+    }
+  }
+
+  if (candidate.status === "Assigned" || candidate.status === "Used") {
+    const quota = quotaSnap.exists()
+      ? { ...DEFAULT_QUOTA_SETTINGS, ...(quotaSnap.data() as Partial<QuotaSettings>) }
+      : DEFAULT_QUOTA_SETTINGS;
+    const cap =
+      candidate.cosType === "Defined"
+        ? quota.definedQuotaTotal
+        : quota.undefinedQuotaTotal;
+    if (activeCountOfType + 1 > cap) {
+      throw new Error(
+        `${candidate.cosType} CoS quota reached (${activeCountOfType}/${cap}). Increase the annual quota cap before assigning another ${candidate.cosType} CoS.`
+      );
+    }
+  }
+}
+
+async function assertNoDuplicateApplication(
+  referenceNumber: string,
+  excludeId?: string
+): Promise<void> {
+  const refUpper = referenceNumber.trim().toUpperCase();
+  const snap = await getDocs(
+    query(collection(db, "applications"), where("referenceNumber", "==", refUpper))
+  );
+  for (const d of snap.docs) {
+    if (!excludeId || d.id !== excludeId) {
+      throw new Error(`Duplicate application reference "${refUpper}" already exists.`);
+    }
+  }
+}
+
+// ---------- Workers ----------
+
+export async function createWorker(
+  data: Omit<Worker, "id" | "createdAt" | "updatedAt" | "createdBy" | "remindersSent">,
+  actor: ActorMeta
+): Promise<string> {
+  const normalized = {
+    ...data,
+    employeeCode: data.employeeCode.trim().toUpperCase(),
+    passportNumber: data.passportNumber.trim().toUpperCase(),
+    visaNumber: data.visaNumber.trim().toUpperCase(),
+    cosNumber: (data.cosNumber || "").trim().toUpperCase(),
+    email: data.email.trim().toLowerCase(),
+  };
+
+  await assertNoDuplicateWorker(normalized);
+
+  const now = new Date().toISOString();
+  const ref = await addDoc(collection(db, "workers"), {
+    ...normalized,
+    remindersSent: {},
+    createdBy: actor.uid,
+    updatedBy: actor.uid,
+    updatedByName: actor.name,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await writeAuditLog(actor, {
+    action: "CREATE",
+    entityType: "Worker",
+    entityId: ref.id,
+    entityName: normalized.fullName,
+    details: `Created sponsored worker ${normalized.fullName} (${normalized.employeeCode}) on ${normalized.visaType}`,
+  });
+  return ref.id;
+}
+
+export async function updateWorker(
+  id: string,
+  data: Partial<Worker>,
+  actor: ActorMeta
+): Promise<void> {
+  const existingSnap = await getDoc(doc(db, "workers", id));
+  if (!existingSnap.exists()) {
+    throw new Error("Worker record no longer exists.");
+  }
+  const current = existingSnap.data() as Worker;
+
+  const normalized: Partial<Worker> = { ...data };
+  if (typeof normalized.employeeCode === "string") {
+    normalized.employeeCode = normalized.employeeCode.trim().toUpperCase();
+  }
+  if (typeof normalized.passportNumber === "string") {
+    normalized.passportNumber = normalized.passportNumber.trim().toUpperCase();
+  }
+  if (typeof normalized.visaNumber === "string") {
+    normalized.visaNumber = normalized.visaNumber.trim().toUpperCase();
+  }
+  if (typeof normalized.cosNumber === "string") {
+    normalized.cosNumber = normalized.cosNumber.trim().toUpperCase();
+  }
+  if (typeof normalized.email === "string") {
+    normalized.email = normalized.email.trim().toLowerCase();
+  }
+
+  await assertNoDuplicateWorker(
+    {
+      employeeCode: normalized.employeeCode ?? current.employeeCode,
+      passportNumber: normalized.passportNumber ?? current.passportNumber,
+      email: normalized.email ?? current.email,
+    },
+    id
+  );
+
+  const now = new Date().toISOString();
+  const batch = writeBatch(db);
+  batch.update(doc(db, "workers", id), {
+    ...normalized,
+    updatedBy: actor.uid,
+    updatedByName: actor.name,
+    updatedAt: now,
+  });
+
+  // Maintain referential consistency if name or email changed
+  const newName = normalized.fullName ?? current.fullName;
+  const newEmail = normalized.email ?? current.email;
+  if (newName !== current.fullName || newEmail !== current.email) {
+    const [cosSnap, docSnap, appSnap] = await Promise.all([
+      getDocs(query(collection(db, "cosAllocations"), where("workerId", "==", id))),
+      getDocs(query(collection(db, "documents"), where("workerId", "==", id))),
+      getDocs(query(collection(db, "applications"), where("workerId", "==", id))),
+    ]);
+
+    cosSnap.docs.forEach((d) =>
+      batch.update(d.ref, { workerName: newName, updatedAt: now })
+    );
+    docSnap.docs.forEach((d) =>
+      batch.update(d.ref, { workerName: newName })
+    );
+    appSnap.docs.forEach((d) =>
+      batch.update(d.ref, {
+        workerName: newName,
+        workerEmail: newEmail,
+        updatedAt: now,
+      })
+    );
+  }
+
+  await batch.commit();
+
+  await writeAuditLog(actor, {
+    action: "UPDATE",
+    entityType: "Worker",
+    entityId: id,
+    entityName: newName,
+    details: `Updated worker profile (${Object.keys(normalized).join(", ")})`,
+  });
+}
+
+export async function deleteWorker(
+  id: string,
+  workerName: string,
+  actor: ActorMeta
+): Promise<void> {
+  const now = new Date().toISOString();
+  const [cosSnap, docSnap, appSnap] = await Promise.all([
+    getDocs(query(collection(db, "cosAllocations"), where("workerId", "==", id))),
+    getDocs(query(collection(db, "documents"), where("workerId", "==", id))),
+    getDocs(query(collection(db, "applications"), where("workerId", "==", id))),
+  ]);
+
+  const batch = writeBatch(db);
+  batch.delete(doc(db, "workers", id));
+
+  cosSnap.docs.forEach((d) => {
+    const c = d.data() as CosAllocation;
+    batch.update(d.ref, {
+      workerId: "",
+      workerName: "",
+      status: c.status === "Assigned" ? "Available" : c.status,
+      updatedAt: now,
+    });
+  });
+
+  docSnap.docs.forEach((d) => batch.delete(d.ref));
+  appSnap.docs.forEach((d) => batch.delete(d.ref));
+
+  await batch.commit();
+
+  await writeAuditLog(actor, {
+    action: "DELETE",
+    entityType: "Worker",
+    entityId: id,
+    entityName: workerName,
+    details: `Removed worker ${workerName} (unlinked ${cosSnap.size} CoS, cleaned ${docSnap.size} documents & ${appSnap.size} applications)`,
+  });
+}
+
+// ---------- Documents ----------
+
+export async function saveWorkerDocument(
+  data: Omit<WorkerDocument, "id" | "uploadedAt" | "uploadedBy" | "uploadedByName">,
+  actor: ActorMeta
+): Promise<string> {
+  const now = new Date().toISOString();
+  const ref = await addDoc(collection(db, "documents"), {
+    ...data,
+    uploadedBy: actor.uid,
+    uploadedByName: actor.name,
+    uploadedAt: now,
+  });
+  await writeAuditLog(actor, {
+    action: "UPLOAD",
+    entityType: "Document",
+    entityId: ref.id,
+    entityName: `${data.docType} — ${data.workerName}`,
+    details: `Uploaded ${data.fileName} (${data.docType}) to Cloudinary`,
+  });
+  return ref.id;
+}
+
+export async function updateWorkerDocument(
+  id: string,
+  data: Partial<WorkerDocument>,
+  actor: ActorMeta
+): Promise<void> {
+  await updateDoc(doc(db, "documents", id), data);
+  await writeAuditLog(actor, {
+    action: "UPDATE",
+    entityType: "Document",
+    entityId: id,
+    entityName: data.fileName || id,
+    details: `Updated document compliance status`,
+  });
+}
+
+export async function deleteWorkerDocument(
+  id: string,
+  label: string,
+  actor: ActorMeta
+): Promise<void> {
+  await deleteDoc(doc(db, "documents", id));
+  await writeAuditLog(actor, {
+    action: "DELETE",
+    entityType: "Document",
+    entityId: id,
+    entityName: label,
+    details: `Deleted document record ${label}`,
+  });
+}
+
+// ---------- CoS Allocations ----------
+
+export async function createCosAllocation(
+  data: Omit<CosAllocation, "id" | "createdAt" | "updatedAt" | "assignedBy">,
+  actor: ActorMeta
+): Promise<string> {
+  const normalized = {
+    ...data,
+    cosNumber: data.cosNumber.trim().toUpperCase(),
+  };
+
+  await assertValidCosAndQuota({
+    cosNumber: normalized.cosNumber,
+    cosType: normalized.cosType,
+    status: normalized.status,
+    workerId: normalized.workerId,
+  });
+
+  const now = new Date().toISOString();
+  const batch = writeBatch(db);
+  const cosRef = doc(collection(db, "cosAllocations"));
+  batch.set(cosRef, {
+    ...normalized,
+    assignedBy: actor.name,
+    createdBy: actor.uid,
+    updatedBy: actor.uid,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  if (
+    normalized.workerId &&
+    (normalized.status === "Assigned" || normalized.status === "Used")
+  ) {
+    batch.update(doc(db, "workers", normalized.workerId), {
+      cosNumber: normalized.cosNumber,
+      cosId: cosRef.id,
+      updatedBy: actor.uid,
+      updatedByName: actor.name,
+      updatedAt: now,
+    });
+  }
+
+  await batch.commit();
+  await writeAuditLog(actor, {
+    action: "CREATE",
+    entityType: "CoS",
+    entityId: cosRef.id,
+    entityName: normalized.cosNumber,
+    details: `Created ${normalized.cosType} CoS ${normalized.cosNumber} (${normalized.status})${normalized.workerName ? ` for ${normalized.workerName}` : ""}`,
+  });
+  return cosRef.id;
+}
+
+export async function updateCosAllocation(
+  id: string,
+  data: Partial<CosAllocation>,
+  actor: ActorMeta
+): Promise<void> {
+  const existingSnap = await getDoc(doc(db, "cosAllocations", id));
+  if (!existingSnap.exists()) {
+    throw new Error("CoS allocation record no longer exists.");
+  }
+  const current = existingSnap.data() as CosAllocation;
+
+  const nextCosNumber = (data.cosNumber ?? current.cosNumber).trim().toUpperCase();
+  const nextCosType = data.cosType ?? current.cosType;
+  const nextStatus = data.status ?? current.status;
+  const nextWorkerId = data.workerId ?? current.workerId;
+
+  await assertValidCosAndQuota(
+    {
+      cosNumber: nextCosNumber,
+      cosType: nextCosType,
+      status: nextStatus,
+      workerId: nextWorkerId,
+    },
+    id
+  );
+
+  const now = new Date().toISOString();
+  const batch = writeBatch(db);
+  batch.update(doc(db, "cosAllocations", id), {
+    ...data,
+    cosNumber: nextCosNumber,
+    updatedBy: actor.uid,
+    updatedAt: now,
+  });
+
+  // Unlink previous worker if reassigned or unassigned
+  if (
+    current.workerId &&
+    (current.workerId !== nextWorkerId ||
+      !["Assigned", "Used"].includes(nextStatus))
+  ) {
+    const prevWorkerSnap = await getDoc(doc(db, "workers", current.workerId));
+    if (prevWorkerSnap.exists()) {
+      batch.update(prevWorkerSnap.ref, {
+        cosNumber: "",
+        cosId: "",
+        updatedAt: now,
+      });
+    }
+  }
+
+  if (nextWorkerId && ["Assigned", "Used"].includes(nextStatus)) {
+    batch.update(doc(db, "workers", nextWorkerId), {
+      cosNumber: nextCosNumber,
+      cosId: id,
+      updatedBy: actor.uid,
+      updatedByName: actor.name,
+      updatedAt: now,
+    });
+  }
+
+  await batch.commit();
+  await writeAuditLog(actor, {
+    action: "UPDATE",
+    entityType: "CoS",
+    entityId: id,
+    entityName: nextCosNumber,
+    details: `Updated CoS allocation (${nextStatus})`,
+  });
+}
+
+export async function deleteCosAllocation(
+  id: string,
+  cosNumber: string,
+  actor: ActorMeta
+): Promise<void> {
+  const snap = await getDoc(doc(db, "cosAllocations", id));
+  const batch = writeBatch(db);
+  batch.delete(doc(db, "cosAllocations", id));
+
+  if (snap.exists()) {
+    const c = snap.data() as CosAllocation;
+    if (c.workerId) {
+      const workerSnap = await getDoc(doc(db, "workers", c.workerId));
+      if (workerSnap.exists()) {
+        batch.update(workerSnap.ref, {
+          cosNumber: "",
+          cosId: "",
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }
+  }
+
+  await batch.commit();
+  await writeAuditLog(actor, {
+    action: "DELETE",
+    entityType: "CoS",
+    entityId: id,
+    entityName: cosNumber,
+    details: `Deleted CoS allocation ${cosNumber}`,
+  });
+}
+
+// ---------- Applications ----------
+
+export async function createApplication(
+  data: Omit<ApplicationRecord, "id" | "createdAt" | "updatedAt" | "createdBy">,
+  actor: ActorMeta
+): Promise<string> {
+  const refUpper = data.referenceNumber.trim().toUpperCase();
+  await assertNoDuplicateApplication(refUpper);
+
+  const now = new Date().toISOString();
+  const ref = await addDoc(collection(db, "applications"), {
+    ...data,
+    referenceNumber: refUpper,
+    cosNumber: (data.cosNumber || "").trim().toUpperCase(),
+    createdBy: actor.uid,
+    updatedBy: actor.uid,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await writeAuditLog(actor, {
+    action: "CREATE",
+    entityType: "Application",
+    entityId: ref.id,
+    entityName: `${refUpper} (${data.workerName})`,
+    details: `Created ${data.applicationType} application in stage ${data.status}`,
+  });
+  return ref.id;
+}
+
+export async function updateApplication(
+  id: string,
+  data: Partial<ApplicationRecord>,
+  actor: ActorMeta,
+  auditAction: AuditAction = "UPDATE",
+  auditNote?: string
+): Promise<void> {
+  const existingSnap = await getDoc(doc(db, "applications", id));
+  const existing = existingSnap.exists()
+    ? (existingSnap.data() as ApplicationRecord)
+    : null;
+
+  const now = new Date().toISOString();
+  const batch = writeBatch(db);
+  batch.update(doc(db, "applications", id), {
+    ...data,
+    updatedBy: actor.uid,
+    updatedAt: now,
+  });
+
+  // When an application is Approved, mark linked Assigned CoS as Used
+  if (data.status === "Approved" && existing) {
+    const cosNum = (data.cosNumber || existing.cosNumber || "").trim().toUpperCase();
+    if (cosNum) {
+      const cosSnap = await getDocs(
+        query(collection(db, "cosAllocations"), where("cosNumber", "==", cosNum))
+      );
+      cosSnap.docs.forEach((d) => {
+        const c = d.data() as CosAllocation;
+        if (c.status === "Assigned") {
+          batch.update(d.ref, { status: "Used", updatedAt: now });
+        }
+      });
+    }
+  }
+
+  await batch.commit();
+
+  await writeAuditLog(actor, {
+    action: auditAction,
+    entityType: "Application",
+    entityId: id,
+    entityName: data.referenceNumber || existing?.referenceNumber || data.workerName || id,
+    details: auditNote || `Updated application status to ${data.status || "updated"}`,
+  });
+}
+
+export async function deleteApplication(
+  id: string,
+  refNum: string,
+  actor: ActorMeta
+): Promise<void> {
+  await deleteDoc(doc(db, "applications", id));
+  await writeAuditLog(actor, {
+    action: "DELETE",
+    entityType: "Application",
+    entityId: id,
+    entityName: refNum,
+    details: `Deleted application ${refNum}`,
+  });
+}
+
+// ---------- Alerts ----------
+
+export async function saveAlertLog(
+  data: Omit<AlertRecord, "id" | "createdAt">
+): Promise<string> {
+  const ref = await addDoc(collection(db, "alerts"), {
+    ...data,
+    createdAt: new Date().toISOString(),
+  });
+  return ref.id;
+}
+
+export async function markAlertRead(id: string, read = true): Promise<void> {
+  await updateDoc(doc(db, "alerts", id), {
+    read,
+    status: read ? "Acknowledged" : "Sent",
+  });
+}
+
+// ---------- Settings & Team ----------
+
+export async function saveSettingsDoc<T extends object>(
+  settingId: "organization" | "quotas" | "integrations",
+  data: T,
+  actor: ActorMeta
+): Promise<void> {
+  await setDoc(
+    doc(db, "settings", settingId),
+    { ...data, updatedAt: new Date().toISOString() },
+    { merge: true }
+  );
+  await writeAuditLog(actor, {
+    action: "UPDATE",
+    entityType: "Settings",
+    entityId: settingId,
+    entityName: `Settings (${settingId})`,
+    details: `Updated ${settingId} configuration`,
+  });
+}
+
+export async function updateTeamUserRole(
+  targetUid: string,
+  targetName: string,
+  updates: { role?: UserRole; active?: boolean; department?: string },
+  actor: ActorMeta
+): Promise<void> {
+  await updateDoc(doc(db, "users", targetUid), {
+    ...updates,
+    updatedAt: new Date().toISOString(),
+  });
+  await writeAuditLog(actor, {
+    action: "ROLE_CHANGE",
+    entityType: "User",
+    entityId: targetUid,
+    entityName: targetName,
+    details: `Updated team permissions (${JSON.stringify(updates)})`,
+  });
+}
+
+// ---------- Real-time Subscribers ----------
+
+export function subscribeCollection<T>(
+  collectionName: string,
+  orderField: string,
+  onData: (rows: T[]) => void,
+  onError?: (err: Error) => void,
+  maxRows = 500
+): Unsubscribe {
+  const q = query(
+    collection(db, collectionName),
+    orderBy(orderField, "desc"),
+    limit(maxRows)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => ({
+        ...(d.data() as Record<string, unknown>),
+        id: d.id,
+      })) as T[];
+      onData(items);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeSettingsDoc<T>(
+  settingId: string,
+  fallback: T,
+  onData: (data: T) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, "settings", settingId),
+    (snap) => {
+      if (snap.exists()) {
+        onData({ ...fallback, ...(snap.data() as Partial<T>) });
+      } else {
+        onData(fallback);
+      }
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function countWorkers(): Promise<number> {
+  const snap = await getDocs(query(collection(db, "workers"), limit(1)));
+  return snap.size;
+}
+
+export type { OrgSettings, QuotaSettings, IntegrationSettings };

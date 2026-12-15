@@ -1,0 +1,228 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function userExists() {
+      return isSignedIn() && exists(userPath());
+    }
+
+    function userData() {
+      return get(userPath()).data;
+    }
+
+    function isActiveUser() {
+      return userExists() && userData().active == true;
+    }
+
+    function hasRole(roles) {
+      return isActiveUser() && (userData().role in roles);
+    }
+
+    function isAdmin() {
+      return hasRole(['Admin']);
+    }
+
+    function isManagerOrAdmin() {
+      return hasRole(['Admin', 'Manager']);
+    }
+
+    function validRole(role) {
+      return role in ['Admin', 'Manager', 'Staff'];
+    }
+
+    function validVisaType(vt) {
+      return vt in [
+        'Skilled Worker',
+        'Global Business Mobility',
+        'Seasonal Worker',
+        'Scale-up Worker',
+        'Health & Care Worker',
+        'Graduate Route'
+      ];
+    }
+
+    function validVisaStatus(vs) {
+      return vs in [
+        'Active',
+        'Expiring Soon',
+        'Expired',
+        'Pending Renewal',
+        'Suspended'
+      ];
+    }
+
+    function validCosStatus(cs) {
+      return cs in ['Draft', 'Available', 'Assigned', 'Used', 'Expired', 'Withdrawn'];
+    }
+
+    function validAppStatus(st) {
+      return st in [
+        'Draft',
+        'Document Review',
+        'CoS Assigned',
+        'Submitted to UKVI',
+        'Approved',
+        'Rejected',
+        'Withdrawn'
+      ];
+    }
+
+    // One-time bootstrap lock so only the first registered user can claim Admin
+    match /metadata/bootstrap {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && !exists(/databases/$(database)/documents/metadata/bootstrap);
+      allow update, delete: if false;
+    }
+
+    // Team users and role-based access control
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isManagerOrAdmin());
+      allow create: if (
+        isSignedIn() &&
+        request.auth.uid == uid &&
+        validRole(request.resource.data.role) &&
+        request.resource.data.active == true &&
+        request.resource.data.email is string &&
+        request.resource.data.fullName is string &&
+        request.resource.data.fullName.size() >= 2 &&
+        (
+          request.resource.data.role == 'Staff' ||
+          (!exists(/databases/$(database)/documents/metadata/bootstrap) && request.resource.data.role == 'Admin')
+        )
+      ) || (isAdmin() && validRole(request.resource.data.role));
+      allow update: if (
+        isAdmin() && validRole(request.resource.data.role)
+      ) || (
+        isSignedIn() &&
+        request.auth.uid == uid &&
+        request.resource.data.role == resource.data.role &&
+        request.resource.data.active == resource.data.active &&
+        request.resource.data.email == resource.data.email
+      );
+      allow delete: if isAdmin() && request.auth.uid != uid;
+    }
+
+    // Sponsored workers
+    match /workers/{workerId} {
+      allow read: if isActiveUser();
+      allow create: if hasRole(['Admin', 'Manager', 'Staff']) &&
+        request.resource.data.employeeCode is string &&
+        request.resource.data.employeeCode.size() >= 2 &&
+        request.resource.data.fullName is string &&
+        request.resource.data.fullName.size() >= 2 &&
+        request.resource.data.email is string &&
+        request.resource.data.visaExpiry is string &&
+        request.resource.data.salaryGbp is number &&
+        request.resource.data.salaryGbp >= 0 &&
+        validVisaType(request.resource.data.visaType) &&
+        validVisaStatus(request.resource.data.visaStatus) &&
+        request.resource.data.createdBy == request.auth.uid;
+      allow update: if hasRole(['Admin', 'Manager', 'Staff']) &&
+        request.resource.data.employeeCode is string &&
+        request.resource.data.employeeCode.size() >= 2 &&
+        request.resource.data.fullName is string &&
+        request.resource.data.fullName.size() >= 2 &&
+        request.resource.data.email is string &&
+        request.resource.data.salaryGbp is number &&
+        request.resource.data.salaryGbp >= 0 &&
+        validVisaType(request.resource.data.visaType) &&
+        validVisaStatus(request.resource.data.visaStatus) &&
+        request.resource.data.createdBy == resource.data.createdBy;
+      allow delete: if isManagerOrAdmin();
+    }
+
+    // Worker documents stored in Cloudinary (metadata in Firestore)
+    match /documents/{docId} {
+      allow read: if isActiveUser();
+      allow create: if hasRole(['Admin', 'Manager', 'Staff']) &&
+        request.resource.data.workerId is string &&
+        request.resource.data.workerId.size() > 0 &&
+        request.resource.data.secureUrl is string &&
+        request.resource.data.secureUrl.matches('^https://.*') &&
+        request.resource.data.bytes is number &&
+        request.resource.data.bytes >= 0 &&
+        request.resource.data.uploadedBy == request.auth.uid;
+      allow update: if hasRole(['Admin', 'Manager', 'Staff']) &&
+        request.resource.data.workerId is string &&
+        request.resource.data.secureUrl is string &&
+        request.resource.data.uploadedBy == resource.data.uploadedBy;
+      allow delete: if isManagerOrAdmin();
+    }
+
+    // Certificates of Sponsorship (CoS) allocations
+    match /cosAllocations/{cosId} {
+      allow read: if isActiveUser();
+      allow create, update: if isManagerOrAdmin() &&
+        request.resource.data.cosNumber is string &&
+        request.resource.data.cosNumber.size() >= 5 &&
+        request.resource.data.cosType in ['Defined', 'Undefined'] &&
+        validCosStatus(request.resource.data.status) &&
+        request.resource.data.salaryGbp is number &&
+        request.resource.data.salaryGbp >= 0;
+      allow delete: if isAdmin();
+    }
+
+    // Visa & Sponsorship applications (Staff cannot self-approve or reject)
+    match /applications/{appId} {
+      allow read: if isActiveUser();
+      allow create: if (
+        isManagerOrAdmin() ||
+        (hasRole(['Staff']) && !(request.resource.data.status in ['Approved', 'Rejected']))
+      ) &&
+        request.resource.data.referenceNumber is string &&
+        request.resource.data.referenceNumber.size() >= 3 &&
+        request.resource.data.workerId is string &&
+        validAppStatus(request.resource.data.status) &&
+        request.resource.data.createdBy == request.auth.uid;
+      allow update: if (
+        isManagerOrAdmin() &&
+        validAppStatus(request.resource.data.status)
+      ) || (
+        hasRole(['Staff']) &&
+        validAppStatus(request.resource.data.status) &&
+        !(request.resource.data.status in ['Approved', 'Rejected']) &&
+        !(resource.data.status in ['Approved', 'Rejected']) &&
+        request.resource.data.createdBy == resource.data.createdBy
+      );
+      allow delete: if isManagerOrAdmin();
+    }
+
+    // Alerts and Brevo email dispatch logs
+    match /alerts/{alertId} {
+      allow read: if isActiveUser();
+      allow create: if isManagerOrAdmin() &&
+        request.resource.data.recipientEmail is string &&
+        request.resource.data.subject is string;
+      allow update: if isManagerOrAdmin() || (
+        isActiveUser() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'status']) &&
+        request.resource.data.status in ['Acknowledged', 'Sent']
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Immutable Audit Logs (actorUid must match authenticated user; never editable/deletable)
+    match /auditLogs/{logId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser() &&
+        request.resource.data.actorUid == request.auth.uid &&
+        request.resource.data.action is string &&
+        request.resource.data.entityType is string;
+      allow update, delete: if false;
+    }
+
+    // Organization, Quota & Integration Settings (No secret API keys stored here)
+    match /settings/{settingId} {
+      allow read: if isActiveUser();
+      allow write: if isAdmin() || (settingId == 'quotas' && isManagerOrAdmin());
+    }
+  }
+}

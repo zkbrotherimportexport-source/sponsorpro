@@ -1,0 +1,195 @@
+"use client";
+
+import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import {
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signOut,
+  updateProfile,
+  type User,
+} from "firebase/auth";
+import { auth, initFirebaseAnalytics } from "@/lib/firebase/client";
+import {
+  createOrBootstrapUserProfile,
+  getUserProfile,
+  updateOwnUserProfile,
+  writeAuditLog,
+  type ActorMeta,
+} from "@/lib/firebase/firestore-service";
+import { getPermissions, type RolePermissions } from "@/lib/constants";
+import type { TeamUser } from "@/types";
+
+interface AuthContextValue {
+  firebaseUser: User | null;
+  profile: TeamUser | null;
+  actor: ActorMeta | null;
+  permissions: RolePermissions;
+  loading: boolean;
+  permissionError: string | null;
+  signIn: (email: string, password: string) => Promise<void>;
+  sendResetEmail: (email: string) => Promise<void>;
+  updateOwnAccount: (updates: {
+    fullName: string;
+    department: string;
+    phone: string;
+  }) => Promise<void>;
+  logout: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
+  getIdToken: () => Promise<string | null>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<TeamUser | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [permissionError, setPermissionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void initFirebaseAnalytics();
+  }, []);
+
+  const loadProfile = async (user: User) => {
+    setPermissionError(null);
+    try {
+      let userDoc = await getUserProfile(user.uid);
+      if (!userDoc) {
+        userDoc = await createOrBootstrapUserProfile({
+          uid: user.uid,
+          email: user.email || "",
+          fullName: user.displayName || user.email?.split("@")[0] || "ZK User",
+        });
+      }
+      setProfile(userDoc);
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || "";
+      const msg = err instanceof Error ? err.message : String(err);
+      if (code === "permission-denied" || msg.toLowerCase().includes("insufficient permissions")) {
+        setPermissionError(
+          "Your account does not currently have database permissions. Contact your administrator."
+        );
+      } else {
+        setPermissionError(msg);
+      }
+      setProfile(null);
+    }
+  };
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (user) {
+        await loadProfile(user);
+      } else {
+        setProfile(null);
+        setPermissionError(null);
+      }
+      setLoading(false);
+    });
+    return () => unsub();
+  }, []);
+
+  const signIn = async (email: string, password: string) => {
+    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    await loadProfile(cred.user);
+    const loaded = await getUserProfile(cred.user.uid).catch(() => null);
+    if (loaded && loaded.active) {
+      await writeAuditLog(
+        {
+          uid: loaded.uid,
+          name: loaded.fullName,
+          email: loaded.email,
+          role: loaded.role,
+        },
+        {
+          action: "LOGIN",
+          entityType: "System",
+          entityId: loaded.uid,
+          entityName: loaded.fullName,
+          details: `Signed in to SponsorPro (${loaded.role})`,
+        }
+      ).catch(() => {});
+    }
+  };
+
+  const sendResetEmail = async (email: string) => {
+    await sendPasswordResetEmail(auth, email.trim());
+  };
+
+  const updateOwnAccount = async (updates: {
+    fullName: string;
+    department: string;
+    phone: string;
+  }) => {
+    if (!firebaseUser || !profile) return;
+    await updateProfile(firebaseUser, { displayName: updates.fullName.trim() });
+    await updateOwnUserProfile(firebaseUser.uid, updates, {
+      uid: profile.uid,
+      name: updates.fullName.trim(),
+      email: profile.email,
+      role: profile.role,
+    });
+    await loadProfile(firebaseUser);
+  };
+
+  const logout = async () => {
+    await signOut(auth);
+    setProfile(null);
+    setPermissionError(null);
+  };
+
+  const refreshProfile = async () => {
+    if (firebaseUser) {
+      await loadProfile(firebaseUser);
+    }
+  };
+
+  const getIdToken = async () => {
+    if (!firebaseUser) return null;
+    return firebaseUser.getIdToken();
+  };
+
+  const actor: ActorMeta | null = useMemo(() => {
+    if (!profile) return null;
+    return {
+      uid: profile.uid,
+      name: profile.fullName,
+      email: profile.email,
+      role: profile.role,
+    };
+  }, [profile]);
+
+  const permissions = useMemo(
+    () => getPermissions(profile?.role),
+    [profile?.role]
+  );
+
+  return (
+    <AuthContext.Provider
+      value={{
+        firebaseUser,
+        profile,
+        actor,
+        permissions,
+        loading,
+        permissionError,
+        signIn,
+        sendResetEmail,
+        updateOwnAccount,
+        logout,
+        refreshProfile,
+        getIdToken,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error("useAuth must be used inside AuthProvider");
+  return ctx;
+}
