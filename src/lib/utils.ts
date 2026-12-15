@@ -82,6 +82,23 @@ export function formatBytes(bytes?: number | null): string {
   return `${(bytes / 1024 ** idx).toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
 }
 
+export function getFriendlyErrorMessage(
+  err: unknown,
+  fallback = "Unable to complete request."
+): string {
+  const code = (err as { code?: string })?.code || "";
+  const raw = err instanceof Error ? err.message : String(err || "");
+  const lower = raw.toLowerCase();
+  if (
+    code === "permission-denied" ||
+    lower.includes("insufficient permissions") ||
+    lower.includes("permission-denied")
+  ) {
+    return "Permission denied by server access rules. Verify database access rules are enabled and your account profile is active, then click Retry Sync.";
+  }
+  return raw || fallback;
+}
+
 export function deriveVisaStatus(
   visaExpiry: string,
   currentStatus?: string

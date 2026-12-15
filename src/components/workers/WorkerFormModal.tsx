@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import {
   BRANCHES,
@@ -9,7 +9,7 @@ import {
   VISA_TYPES,
 } from "@/lib/constants";
 import { workerSchema } from "@/lib/schemas";
-import { deriveVisaStatus } from "@/lib/utils";
+import { deriveVisaStatus, getFriendlyErrorMessage } from "@/lib/utils";
 import type { Worker, VisaStatus, VisaType } from "@/types";
 
 interface WorkerFormModalProps {
@@ -50,6 +50,14 @@ export function WorkerFormModal({
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const errorRef = useRef<HTMLDivElement>(null);
+
+  const showError = (message: string) => {
+    setError(message);
+    requestAnimationFrame(() => {
+      errorRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -86,7 +94,7 @@ export function WorkerFormModal({
       setEmployeeCode(`ZKB-UK-${codeNum}`);
       setFullName("");
       setEmail("");
-      setPhone("+44 ");
+      setPhone("");
       setNationality("Pakistan");
       setDateOfBirth("1992-01-01");
       setPassportNumber("");
@@ -137,7 +145,7 @@ export function WorkerFormModal({
     });
 
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message || "Please check required fields.");
+      showError(parsed.error.issues[0]?.message || "Please check required fields.");
       return;
     }
 
@@ -146,7 +154,7 @@ export function WorkerFormModal({
       await onSave(parsed.data);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save worker.");
+      showError(getFriendlyErrorMessage(err, "Failed to save worker."));
     } finally {
       setSaving(false);
     }
@@ -162,7 +170,11 @@ export function WorkerFormModal({
     >
       <form onSubmit={handleSubmit} className="space-y-5">
         {error && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
+          <div
+            ref={errorRef}
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800"
+          >
             {error}
           </div>
         )}
@@ -205,6 +217,7 @@ export function WorkerFormModal({
               required
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
+              placeholder="+44 7700 900123"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#1a365d] focus:outline-none"
             />
           </div>
@@ -402,6 +415,15 @@ export function WorkerFormModal({
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#1a365d] focus:outline-none"
           />
         </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800"
+          >
+            {error}
+          </div>
+        )}
 
         <div className="flex justify-end gap-2.5 border-t border-slate-200 pt-4">
           <button

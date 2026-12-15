@@ -30,7 +30,7 @@ import {
   saveAlertLog,
   updateApplication,
 } from "@/lib/firebase/firestore-service";
-import { formatDate, formatDateTime } from "@/lib/utils";
+import { formatDate, formatDateTime, getFriendlyErrorMessage } from "@/lib/utils";
 import type {
   ApplicationChecklist,
   ApplicationPriority,
@@ -49,8 +49,8 @@ const DEFAULT_CHECKLIST: ApplicationChecklist = {
 };
 
 export function ApplicationsView() {
-  const { actor, permissions, getIdToken } = useAuth();
-  const { applications, workers, integrationSettings, orgSettings, syncing, globalSearch } =
+  const { actor, permissions, permissionError, getIdToken } = useAuth();
+  const { applications, workers, integrationSettings, orgSettings, syncing, syncError, globalSearch } =
     useData();
 
   const [localSearch, setLocalSearch] = useState("");
@@ -112,8 +112,14 @@ export function ApplicationsView() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actor || !permissions.canCreateApplications) return;
     setFormErr(null);
+    if (!actor) {
+      setFormErr(
+        permissionError || syncError || "Account sync is required before creating applications."
+      );
+      return;
+    }
+    if (!permissions.canCreateApplications) return;
     const worker = workers.find((w) => w.id === workerId);
     if (!worker) {
       setFormErr("Please select a worker.");
@@ -166,7 +172,7 @@ export function ApplicationsView() {
       pushToast("success", `Created application ${parsed.data.referenceNumber}.`);
       setCreateOpen(false);
     } catch (err) {
-      setFormErr(err instanceof Error ? err.message : "Failed to create application.");
+      setFormErr(getFriendlyErrorMessage(err, "Failed to create application."));
     } finally {
       setSaving(false);
     }

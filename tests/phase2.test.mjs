@@ -132,6 +132,16 @@ test("White-label UI: no Firebase/Firestore/Brevo/Cloudinary names in visible UI
   }
 });
 
+test("Worker entry & bootstrap: two-phase Admin bootstrap and non-silent worker save", () => {
+  const svc = readUtf8("src/lib/firebase/firestore-service.ts");
+  const workersView = readUtf8("src/components/workers/WorkersView.tsx");
+  const formModal = readUtf8("src/components/workers/WorkerFormModal.tsx");
+  assert.ok(svc.includes("userBatch.commit()"));
+  assert.ok(svc.includes("settingsBatch.commit()"));
+  assert.equal(workersView.includes("if (!actor) return;"), false);
+  assert.ok(formModal.includes("errorRef"));
+});
+
 test("Firebase Rules live check: unauthenticated Firestore read returns 403", async () => {
   const res = await fetch(
     "https://firestore.googleapis.com/v1/projects/sponsorpro-eba73/databases/(default)/documents/workers"

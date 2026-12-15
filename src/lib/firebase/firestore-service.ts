@@ -112,17 +112,23 @@ export async function createOrBootstrapUserProfile(params: {
   };
 
   if (!claimed) {
-    const batch = writeBatch(db);
-    batch.set(doc(db, "users", params.uid), profile);
-    batch.set(doc(db, "metadata", "bootstrap"), {
+    // Commit user profile + bootstrap lock first so security rules see the Admin profile before seeding settings
+    const userBatch = writeBatch(db);
+    userBatch.set(doc(db, "users", params.uid), profile);
+    userBatch.set(doc(db, "metadata", "bootstrap"), {
       claimedByUid: params.uid,
       claimedByEmail: profile.email,
       claimedAt: now,
     });
-    batch.set(doc(db, "settings", "organization"), DEFAULT_ORG_SETTINGS, { merge: true });
-    batch.set(doc(db, "settings", "quotas"), DEFAULT_QUOTA_SETTINGS, { merge: true });
-    batch.set(doc(db, "settings", "integrations"), DEFAULT_INTEGRATION_SETTINGS, { merge: true });
-    await batch.commit();
+    await userBatch.commit();
+
+    const settingsBatch = writeBatch(db);
+    settingsBatch.set(doc(db, "settings", "organization"), DEFAULT_ORG_SETTINGS, { merge: true });
+    settingsBatch.set(doc(db, "settings", "quotas"), DEFAULT_QUOTA_SETTINGS, { merge: true });
+    settingsBatch.set(doc(db, "settings", "integrations"), DEFAULT_INTEGRATION_SETTINGS, { merge: true });
+    await settingsBatch.commit().catch(() => {
+      // Non-fatal: in-memory defaults cover missing settings docs until saved
+    });
   } else {
     await setDoc(doc(db, "users", params.uid), profile);
   }

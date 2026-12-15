@@ -35,11 +35,12 @@ import {
   formatDateTime,
   getDaysUntilExpiry,
   getExpiryBucket,
+  getFriendlyErrorMessage,
 } from "@/lib/utils";
 import type { Worker } from "@/types";
 
 export function DashboardView() {
-  const { actor, permissions, getIdToken } = useAuth();
+  const { actor, permissions, permissionError, getIdToken } = useAuth();
   const {
     workers,
     documents,
@@ -51,6 +52,7 @@ export function DashboardView() {
     orgSettings,
     integrationSettings,
     syncing,
+    syncError,
     globalSearch,
   } = useData();
 
@@ -168,16 +170,19 @@ export function DashboardView() {
   }, [filteredWorkers]);
 
   const handleSeed = async () => {
-    if (!actor) return;
+    if (!actor) {
+      pushToast(
+        "error",
+        permissionError || syncError || "Account sync is required before loading sample records."
+      );
+      return;
+    }
     setSeeding(true);
     try {
       await seedZkBrothersData(actor);
       pushToast("success", "ZK Brothers sample workforce, CoS, applications & alerts loaded.");
     } catch (err) {
-      pushToast(
-        "error",
-        err instanceof Error ? err.message : "Failed to load sample data."
-      );
+      pushToast("error", getFriendlyErrorMessage(err, "Failed to load sample data."));
     } finally {
       setSeeding(false);
     }

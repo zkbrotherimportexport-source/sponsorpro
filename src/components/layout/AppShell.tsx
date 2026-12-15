@@ -701,15 +701,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        {/* Inactive User Warning */}
+        {/* Inactive User / Sync Permission Warning */}
         {profile && !profile.active && (
           <div className="border-b border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 sm:px-6">
             <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4" />
+              <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>
                 Your user account is currently deactivated. Contact a ZK Brothers
                 Admin to restore access.
               </span>
+            </div>
+          </div>
+        )}
+
+        {hasSyncIssue && (
+          <div className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 sm:px-6">
+            <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+                <span>
+                  {permissionError ||
+                    syncError ||
+                    "Database synchronization is currently paused. Records cannot be saved until access is restored."}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void refreshProfile();
+                  retrySync();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Retry Sync
+              </button>
             </div>
           </div>
         )}

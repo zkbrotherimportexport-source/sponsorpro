@@ -35,12 +35,13 @@ import {
   formatDate,
   getDaysUntilExpiry,
   getExpiryBucket,
+  getFriendlyErrorMessage,
 } from "@/lib/utils";
 import type { Worker } from "@/types";
 
 export function WorkersView() {
-  const { actor, permissions } = useAuth();
-  const { workers, documents, syncing, globalSearch } = useData();
+  const { actor, permissions, permissionError } = useAuth();
+  const { workers, documents, syncing, syncError, globalSearch } = useData();
 
   const [localSearch, setLocalSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
@@ -213,18 +214,40 @@ export function WorkersView() {
   const handleSaveWorker = async (
     values: Omit<Worker, "id" | "createdAt" | "updatedAt" | "createdBy" | "remindersSent">
   ) => {
-    if (!actor) return;
-    if (editingWorker) {
-      await updateWorker(editingWorker.id, values, actor);
-      pushToast("success", `Updated ${values.fullName}.`);
-    } else {
-      await createWorker(values, actor);
-      pushToast("success", `Added sponsored worker ${values.fullName}.`);
+    if (!actor) {
+      throw new Error(
+        permissionError ||
+          syncError ||
+          "Your account permissions are not synced yet. Click Retry Sync above or sign in again."
+      );
+    }
+    try {
+      if (editingWorker) {
+        await updateWorker(editingWorker.id, values, actor);
+        pushToast("success", `Updated ${values.fullName}.`);
+      } else {
+        await createWorker(values, actor);
+        if (hasActiveFilters) {
+          resetFilters();
+        } else {
+          setPage(1);
+        }
+        pushToast("success", `Added sponsored worker ${values.fullName}.`);
+      }
+    } catch (err) {
+      throw new Error(getFriendlyErrorMessage(err, "Failed to save worker."));
     }
   };
 
   const confirmDelete = async () => {
-    if (!actor || !permissions.canDeleteWorkers || !deleteTarget) return;
+    if (!actor) {
+      pushToast(
+        "error",
+        permissionError || syncError || "Account sync is required before deleting workers."
+      );
+      return;
+    }
+    if (!permissions.canDeleteWorkers || !deleteTarget) return;
     setDeleting(true);
     try {
       await deleteWorker(deleteTarget.id, deleteTarget.fullName, actor);
@@ -234,7 +257,7 @@ export function WorkersView() {
       );
       setDeleteTarget(null);
     } catch (err) {
-      pushToast("error", err instanceof Error ? err.message : "Delete failed.");
+      pushToast("error", getFriendlyErrorMessage(err, "Delete failed."));
     } finally {
       setDeleting(false);
     }

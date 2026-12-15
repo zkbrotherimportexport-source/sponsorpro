@@ -45,8 +45,8 @@ export function WorkerProfileDrawer({
   onClose,
   onToast,
 }: WorkerProfileDrawerProps) {
-  const { actor, permissions, getIdToken } = useAuth();
-  const { documents, applications, alerts, integrationSettings, orgSettings } = useData();
+  const { actor, permissions, permissionError, getIdToken } = useAuth();
+  const { documents, applications, alerts, integrationSettings, orgSettings, syncError } = useData();
   const [tab, setTab] = useState<"overview" | "documents" | "apps" | "alerts">("overview");
   const [docType, setDocType] = useState<DocumentType>("Passport");
   const [docExpiry, setDocExpiry] = useState("");
@@ -66,7 +66,14 @@ export function WorkerProfileDrawer({
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actor || !selectedFile) return;
+    if (!actor) {
+      onToast(
+        "error",
+        permissionError || syncError || "Account sync is required before uploading documents."
+      );
+      return;
+    }
+    if (!selectedFile) return;
 
     const validationErr = validateDocumentFile(selectedFile);
     if (validationErr) {

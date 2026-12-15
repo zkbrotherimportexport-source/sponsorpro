@@ -27,12 +27,12 @@ import {
   saveSettingsDoc,
   updateCosAllocation,
 } from "@/lib/firebase/firestore-service";
-import { formatCurrencyGbp, formatDate, getDaysUntilExpiry } from "@/lib/utils";
+import { formatCurrencyGbp, formatDate, getDaysUntilExpiry, getFriendlyErrorMessage } from "@/lib/utils";
 import type { CosAllocation, CosStatus, CosType } from "@/types";
 
 export function CosView() {
-  const { actor, permissions } = useAuth();
-  const { cosAllocations, workers, quotaSettings, syncing, globalSearch } = useData();
+  const { actor, permissions, permissionError } = useAuth();
+  const { cosAllocations, workers, quotaSettings, syncing, syncError, globalSearch } = useData();
 
   const [localSearch, setLocalSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("All");
@@ -128,8 +128,17 @@ export function CosView() {
 
   const handleSaveCos = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actor || !permissions.canManageCos) return;
     setFormErr(null);
+    if (!actor) {
+      setFormErr(
+        permissionError || syncError || "Account sync is required before assigning CoS."
+      );
+      return;
+    }
+    if (!permissions.canManageCos) {
+      setFormErr("Only Managers or Administrators can create or edit CoS records.");
+      return;
+    }
 
     const linkedWorker = workers.find((w) => w.id === workerId);
     const parsed = cosSchema.safeParse({
@@ -165,7 +174,7 @@ export function CosView() {
       }
       setModalOpen(false);
     } catch (err) {
-      setFormErr(err instanceof Error ? err.message : "Failed to save CoS.");
+      setFormErr(getFriendlyErrorMessage(err, "Failed to save CoS."));
     } finally {
       setSaving(false);
     }
