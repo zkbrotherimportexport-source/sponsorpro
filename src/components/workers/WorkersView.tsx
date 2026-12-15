@@ -41,7 +41,7 @@ import type { Worker } from "@/types";
 
 export function WorkersView() {
   const { actor, permissions, permissionError } = useAuth();
-  const { workers, documents, syncing, syncError, globalSearch } = useData();
+  const { workers, documents, cosAllocations, syncing, syncError, globalSearch } = useData();
 
   const [localSearch, setLocalSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
@@ -796,6 +796,7 @@ export function WorkersView() {
         open={formOpen}
         onClose={() => setFormOpen(false)}
         editingWorker={editingWorker}
+        cosAllocations={cosAllocations}
         onSave={handleSaveWorker}
       />
 

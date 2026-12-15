@@ -36,6 +36,7 @@ import {
   DEFAULT_ORG_SETTINGS,
   DEFAULT_QUOTA_SETTINGS,
 } from "@/lib/constants";
+import { deriveVisaStatus } from "@/lib/utils";
 
 export interface ActorMeta {
   uid: string;
@@ -259,6 +260,80 @@ async function assertNoDuplicateApplication(
 
 // ---------- Workers ----------
 
+async function syncWorkerCosInBatch(
+  batch: ReturnType<typeof writeBatch>,
+  params: {
+    workerId: string;
+    workerName: string;
+    nextCosNumber: string;
+    prevCosId?: string;
+    actor: ActorMeta;
+    now: string;
+  }
+): Promise<string> {
+  const { workerId, workerName, nextCosNumber, prevCosId, actor, now } = params;
+  if (actor.role !== "Admin" && actor.role !== "Manager") {
+    return prevCosId && nextCosNumber ? prevCosId : "";
+  }
+
+  const cosRefUpper = nextCosNumber.trim().toUpperCase();
+  let resolvedCosId = "";
+
+  if (cosRefUpper) {
+    const matchSnap = await getDocs(
+      query(collection(db, "cosAllocations"), where("cosNumber", "==", cosRefUpper))
+    );
+    const cosDoc = matchSnap.docs[0];
+    if (cosDoc) {
+      const cosData = cosDoc.data() as CosAllocation;
+      if (
+        !cosData.workerId ||
+        cosData.workerId === workerId ||
+        cosData.status === "Available" ||
+        cosData.status === "Draft"
+      ) {
+        if (cosData.status === "Available" || cosData.status === "Draft") {
+          await assertValidCosAndQuota(
+            {
+              cosNumber: cosRefUpper,
+              cosType: cosData.cosType,
+              status: "Assigned",
+              workerId,
+            },
+            cosDoc.id
+          );
+        }
+        batch.update(cosDoc.ref, {
+          workerId,
+          workerName,
+          status: cosData.status === "Used" ? "Used" : "Assigned",
+          updatedBy: actor.uid,
+          updatedAt: now,
+        });
+        resolvedCosId = cosDoc.id;
+      }
+    }
+  }
+
+  if (prevCosId && prevCosId !== resolvedCosId) {
+    const prevCosSnap = await getDoc(doc(db, "cosAllocations", prevCosId));
+    if (prevCosSnap.exists()) {
+      const prevData = prevCosSnap.data() as CosAllocation;
+      if (prevData.workerId === workerId) {
+        batch.update(prevCosSnap.ref, {
+          workerId: "",
+          workerName: "",
+          status: prevData.status === "Assigned" ? "Available" : prevData.status,
+          updatedBy: actor.uid,
+          updatedAt: now,
+        });
+      }
+    }
+  }
+
+  return resolvedCosId;
+}
+
 export async function createWorker(
   data: Omit<Worker, "id" | "createdAt" | "updatedAt" | "createdBy" | "remindersSent">,
   actor: ActorMeta
@@ -275,8 +350,19 @@ export async function createWorker(
   await assertNoDuplicateWorker(normalized);
 
   const now = new Date().toISOString();
-  const ref = await addDoc(collection(db, "workers"), {
+  const workerRef = doc(collection(db, "workers"));
+  const batch = writeBatch(db);
+  const resolvedCosId = await syncWorkerCosInBatch(batch, {
+    workerId: workerRef.id,
+    workerName: normalized.fullName,
+    nextCosNumber: normalized.cosNumber,
+    actor,
+    now,
+  });
+
+  batch.set(workerRef, {
     ...normalized,
+    cosId: resolvedCosId || normalized.cosId || "",
     remindersSent: {},
     createdBy: actor.uid,
     updatedBy: actor.uid,
@@ -284,15 +370,16 @@ export async function createWorker(
     createdAt: now,
     updatedAt: now,
   });
+  await batch.commit();
 
   await writeAuditLog(actor, {
     action: "CREATE",
     entityType: "Worker",
-    entityId: ref.id,
+    entityId: workerRef.id,
     entityName: normalized.fullName,
     details: `Created sponsored worker ${normalized.fullName} (${normalized.employeeCode}) on ${normalized.visaType}`,
   });
-  return ref.id;
+  return workerRef.id;
 }
 
 export async function updateWorker(
@@ -334,6 +421,20 @@ export async function updateWorker(
 
   const now = new Date().toISOString();
   const batch = writeBatch(db);
+  const newName = normalized.fullName ?? current.fullName;
+  const newEmail = normalized.email ?? current.email;
+
+  if (typeof normalized.cosNumber === "string" && normalized.cosNumber !== (current.cosNumber || "")) {
+    normalized.cosId = await syncWorkerCosInBatch(batch, {
+      workerId: id,
+      workerName: newName,
+      nextCosNumber: normalized.cosNumber,
+      prevCosId: current.cosId,
+      actor,
+      now,
+    });
+  }
+
   batch.update(doc(db, "workers", id), {
     ...normalized,
     updatedBy: actor.uid,
@@ -342,8 +443,6 @@ export async function updateWorker(
   });
 
   // Maintain referential consistency if name or email changed
-  const newName = normalized.fullName ?? current.fullName;
-  const newEmail = normalized.email ?? current.email;
   if (newName !== current.fullName || newEmail !== current.email) {
     const [cosSnap, docSnap, appSnap] = await Promise.all([
       getDocs(query(collection(db, "cosAllocations"), where("workerId", "==", id))),
@@ -661,7 +760,8 @@ export async function updateApplication(
   data: Partial<ApplicationRecord>,
   actor: ActorMeta,
   auditAction: AuditAction = "UPDATE",
-  auditNote?: string
+  auditNote?: string,
+  workerUpdates?: { newVisaExpiry?: string }
 ): Promise<void> {
   const existingSnap = await getDoc(doc(db, "applications", id));
   const existing = existingSnap.exists()
@@ -676,9 +776,38 @@ export async function updateApplication(
     updatedAt: now,
   });
 
-  // When an application is Approved, mark linked Assigned CoS as Used
+  const cosNum = (data.cosNumber || existing?.cosNumber || "").trim().toUpperCase();
+
+  // Sync CoS allocation when moving into CoS Assigned (for Admin / Manager)
+  if (
+    data.status === "CoS Assigned" &&
+    existing &&
+    cosNum &&
+    (actor.role === "Admin" || actor.role === "Manager")
+  ) {
+    const workerSnap = await getDoc(doc(db, "workers", existing.workerId));
+    const currentWorker = workerSnap.exists() ? (workerSnap.data() as Worker) : null;
+    const resolvedCosId = await syncWorkerCosInBatch(batch, {
+      workerId: existing.workerId,
+      workerName: existing.workerName,
+      nextCosNumber: cosNum,
+      prevCosId: currentWorker?.cosId,
+      actor,
+      now,
+    });
+    if (workerSnap.exists()) {
+      batch.update(workerSnap.ref, {
+        cosNumber: cosNum,
+        ...(resolvedCosId ? { cosId: resolvedCosId } : {}),
+        updatedBy: actor.uid,
+        updatedByName: actor.name,
+        updatedAt: now,
+      });
+    }
+  }
+
+  // When an application is Approved, mark linked Assigned CoS as Used and refresh worker status/expiry
   if (data.status === "Approved" && existing) {
-    const cosNum = (data.cosNumber || existing.cosNumber || "").trim().toUpperCase();
     if (cosNum) {
       const cosSnap = await getDocs(
         query(collection(db, "cosAllocations"), where("cosNumber", "==", cosNum))
@@ -688,6 +817,26 @@ export async function updateApplication(
         if (c.status === "Assigned") {
           batch.update(d.ref, { status: "Used", updatedAt: now });
         }
+      });
+    }
+
+    const workerSnap = await getDoc(doc(db, "workers", existing.workerId));
+    if (workerSnap.exists()) {
+      const w = workerSnap.data() as Worker;
+      const nextExpiry = workerUpdates?.newVisaExpiry?.trim() || w.visaExpiry;
+      const expiryChanged = Boolean(
+        workerUpdates?.newVisaExpiry?.trim() &&
+          workerUpdates.newVisaExpiry.trim() !== w.visaExpiry
+      );
+      const nextStatus = deriveVisaStatus(nextExpiry, "Active");
+      batch.update(workerSnap.ref, {
+        visaExpiry: nextExpiry,
+        visaStatus: nextStatus,
+        ...(cosNum ? { cosNumber: cosNum } : {}),
+        ...(expiryChanged ? { remindersSent: {} } : {}),
+        updatedBy: actor.uid,
+        updatedByName: actor.name,
+        updatedAt: now,
       });
     }
   }

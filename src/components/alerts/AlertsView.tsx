@@ -30,17 +30,19 @@ import {
   formatDate,
   formatDateTime,
   getDaysUntilExpiry,
+  getFriendlyErrorMessage,
   getReminderMilestone,
 } from "@/lib/utils";
 import type { Worker } from "@/types";
 
 export function AlertsView() {
-  const { actor, permissions, getIdToken } = useAuth();
+  const { actor, permissions, permissionError, getIdToken } = useAuth();
   const {
     alerts,
     workers,
     integrationSettings,
     orgSettings,
+    syncError,
     globalSearch,
   } = useData();
 
@@ -121,12 +123,23 @@ export function AlertsView() {
   const handleMarkAllRead = async () => {
     const unread = alerts.filter((a) => !a.read);
     if (unread.length === 0) return;
-    await Promise.all(unread.map((a) => markAlertRead(a.id, true)));
-    pushToast("success", `Marked ${unread.length} alerts as read.`);
+    try {
+      await Promise.all(unread.map((a) => markAlertRead(a.id, true)));
+      pushToast("success", `Marked ${unread.length} alerts as read.`);
+    } catch (err) {
+      pushToast("error", getFriendlyErrorMessage(err, "Failed to update alert status."));
+    }
   };
 
   const handleDispatchDueReminders = async (onlyItems = dueQueue) => {
-    if (!actor || !permissions.canDispatchAlerts) return;
+    if (!actor) {
+      pushToast(
+        "error",
+        permissionError || syncError || "Account sync is required before sending alerts."
+      );
+      return;
+    }
+    if (!permissions.canDispatchAlerts) return;
     if (onlyItems.length === 0) {
       pushToast("success", "All active 90/60/30/7-day expiry reminders are already dispatched.");
       return;
@@ -251,7 +264,14 @@ export function AlertsView() {
 
   const handleSendManual = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actor || !permissions.canDispatchAlerts) return;
+    if (!actor) {
+      pushToast(
+        "error",
+        permissionError || syncError || "Account sync is required before sending emails."
+      );
+      return;
+    }
+    if (!permissions.canDispatchAlerts) return;
     const worker = workers.find((w) => w.id === selectedWorkerId);
 
     const parsed = manualAlertSchema.safeParse({

@@ -10,12 +10,13 @@ import {
 } from "@/lib/constants";
 import { workerSchema } from "@/lib/schemas";
 import { deriveVisaStatus, getFriendlyErrorMessage } from "@/lib/utils";
-import type { Worker, VisaStatus, VisaType } from "@/types";
+import type { CosAllocation, Worker, VisaStatus, VisaType } from "@/types";
 
 interface WorkerFormModalProps {
   open: boolean;
   onClose: () => void;
   editingWorker?: Worker | null;
+  cosAllocations?: CosAllocation[];
   onSave: (
     values: Omit<Worker, "id" | "createdAt" | "updatedAt" | "createdBy" | "remindersSent">
   ) => Promise<void>;
@@ -25,6 +26,7 @@ export function WorkerFormModal({
   open,
   onClose,
   editingWorker,
+  cosAllocations = [],
   onSave,
 }: WorkerFormModalProps) {
   const [employeeCode, setEmployeeCode] = useState("");
@@ -321,11 +323,26 @@ export function WorkerFormModal({
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">Linked CoS Number</label>
             <input
+              list="worker-cos-suggestions"
               value={cosNumber}
               onChange={(e) => setCosNumber(e.target.value)}
-              placeholder="e.g. C2G9Z48102A"
+              placeholder="Select or enter CoS (e.g. C2G9Z48102A)"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm uppercase focus:border-[#1a365d] focus:outline-none"
             />
+            <datalist id="worker-cos-suggestions">
+              {cosAllocations
+                .filter(
+                  (c) =>
+                    c.status === "Available" ||
+                    c.status === "Draft" ||
+                    (editingWorker && c.workerId === editingWorker.id)
+                )
+                .map((c) => (
+                  <option key={c.id} value={c.cosNumber}>
+                    {c.cosType} · {c.jobTitle} ({c.status})
+                  </option>
+                ))}
+            </datalist>
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">Job Title *</label>

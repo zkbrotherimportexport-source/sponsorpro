@@ -105,6 +105,7 @@ test("White-label UI: no Firebase/Firestore/Brevo/Cloudinary names in visible UI
     "src/components/dashboard/DashboardView.tsx",
     "src/components/workers/WorkersView.tsx",
     "src/components/workers/WorkerFormModal.tsx",
+    "src/components/workers/WorkerProfileDrawer.tsx",
     "src/components/cos/CosView.tsx",
     "src/components/applications/ApplicationsView.tsx",
     "src/components/reports/ReportsView.tsx",
@@ -140,6 +141,26 @@ test("Worker entry & bootstrap: two-phase Admin bootstrap and non-silent worker 
   assert.ok(svc.includes("settingsBatch.commit()"));
   assert.equal(workersView.includes("if (!actor) return;"), false);
   assert.ok(formModal.includes("errorRef"));
+});
+
+test("Cross-module sync: Workers <-> CoS <-> Applications integration & zero silent actor guards", () => {
+  const svc = readUtf8("src/lib/firebase/firestore-service.ts");
+  const appsView = readUtf8("src/components/applications/ApplicationsView.tsx");
+  const formModal = readUtf8("src/components/workers/WorkerFormModal.tsx");
+  assert.ok(svc.includes("syncWorkerCosInBatch"));
+  assert.ok(svc.includes("workerUpdates?.newVisaExpiry"));
+  assert.ok(appsView.includes("newVisaExpiry"));
+  assert.ok(formModal.includes("worker-cos-suggestions"));
+
+  const componentFiles = listFiles(path.join(ROOT, "src", "components"));
+  for (const file of componentFiles) {
+    const content = fs.readFileSync(file, "utf8");
+    assert.equal(
+      /if\s*\(\s*!actor[^)]*\)\s*return\s*;/.test(content),
+      false,
+      `Silent actor guard found in ${file}`
+    );
+  }
 });
 
 test("Firebase Rules live check: unauthenticated Firestore read returns 403", async () => {

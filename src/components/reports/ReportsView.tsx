@@ -23,12 +23,13 @@ import {
   formatDate,
   formatDateTime,
   getDaysUntilExpiry,
+  getFriendlyErrorMessage,
 } from "@/lib/utils";
 
 type ReportType = "workers" | "cos" | "applications" | "documents" | "audit";
 
 export function ReportsView() {
-  const { actor } = useAuth();
+  const { actor, permissionError } = useAuth();
   const {
     workers,
     cosAllocations,
@@ -36,6 +37,7 @@ export function ReportsView() {
     documents,
     auditLogs,
     quotaSettings,
+    syncError,
     globalSearch,
   } = useData();
 
@@ -374,7 +376,13 @@ export function ReportsView() {
   };
 
   const handleExportPdf = async () => {
-    if (!actor) return;
+    if (!actor) {
+      pushToast(
+        "error",
+        permissionError || syncError || "Account sync is required before exporting reports."
+      );
+      return;
+    }
     setExporting("pdf");
     try {
       await exportReportToPdf({
@@ -395,14 +403,20 @@ export function ReportsView() {
       });
       pushToast("success", "Branded PDF compliance report downloaded.");
     } catch (err) {
-      pushToast("error", err instanceof Error ? err.message : "PDF export failed.");
+      pushToast("error", getFriendlyErrorMessage(err, "PDF export failed."));
     } finally {
       setExporting(null);
     }
   };
 
   const handleExportExcel = async () => {
-    if (!actor) return;
+    if (!actor) {
+      pushToast(
+        "error",
+        permissionError || syncError || "Account sync is required before exporting reports."
+      );
+      return;
+    }
     setExporting("excel");
     try {
       await exportReportToExcel({
@@ -431,14 +445,20 @@ export function ReportsView() {
       });
       pushToast("success", "Formatted Excel (.xlsx) workbook downloaded.");
     } catch (err) {
-      pushToast("error", err instanceof Error ? err.message : "Excel export failed.");
+      pushToast("error", getFriendlyErrorMessage(err, "Excel export failed."));
     } finally {
       setExporting(null);
     }
   };
 
   const handleExportCsv = async () => {
-    if (!actor) return;
+    if (!actor) {
+      pushToast(
+        "error",
+        permissionError || syncError || "Account sync is required before exporting reports."
+      );
+      return;
+    }
     const escape = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const csv = [
       reportPayload.columns.map(escape).join(","),
@@ -457,7 +477,7 @@ export function ReportsView() {
       entityId: reportType,
       entityName: reportPayload.title,
       details: `Exported CSV report (${sortedRows.length} rows)`,
-    });
+    }).catch(() => {});
     pushToast("success", "CSV compliance report downloaded.");
   };
 

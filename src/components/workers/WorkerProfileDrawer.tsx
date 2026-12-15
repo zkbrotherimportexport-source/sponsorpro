@@ -22,6 +22,7 @@ import {
   deleteWorkerDocument,
   saveAlertLog,
   saveWorkerDocument,
+  updateWorker,
   updateWorkerDocument,
   writeAuditLog,
 } from "@/lib/firebase/firestore-service";
@@ -31,6 +32,7 @@ import {
   formatDate,
   formatDateTime,
   getDaysUntilExpiry,
+  getFriendlyErrorMessage,
 } from "@/lib/utils";
 import type { DocumentType, Worker, WorkerDocument } from "@/types";
 
@@ -128,19 +130,47 @@ export function WorkerProfileDrawer({
   };
 
   const handleToggleVerify = async (d: WorkerDocument) => {
-    if (!actor) return;
-    await updateWorkerDocument(d.id, { verified: !d.verified }, actor);
-    onToast("success", d.verified ? "Document marked unverified." : "Document verified.");
+    if (!actor) {
+      onToast(
+        "error",
+        permissionError || syncError || "Account sync is required before verifying documents."
+      );
+      return;
+    }
+    try {
+      await updateWorkerDocument(d.id, { verified: !d.verified }, actor);
+      onToast("success", d.verified ? "Document marked unverified." : "Document verified.");
+    } catch (err) {
+      onToast("error", getFriendlyErrorMessage(err, "Unable to update verification status."));
+    }
   };
 
   const handleDeleteDoc = async (d: WorkerDocument) => {
-    if (!actor || !permissions.canDeleteDocuments) return;
-    await deleteWorkerDocument(d.id, `${d.docType} (${d.fileName})`, actor);
-    onToast("success", "Document deleted from vault.");
+    if (!actor) {
+      onToast(
+        "error",
+        permissionError || syncError || "Account sync is required before deleting documents."
+      );
+      return;
+    }
+    if (!permissions.canDeleteDocuments) return;
+    try {
+      await deleteWorkerDocument(d.id, `${d.docType} (${d.fileName})`, actor);
+      onToast("success", "Document deleted from vault.");
+    } catch (err) {
+      onToast("error", getFriendlyErrorMessage(err, "Unable to delete document."));
+    }
   };
 
   const handleSendExpiryAlert = async () => {
-    if (!actor || !permissions.canDispatchAlerts) return;
+    if (!actor) {
+      onToast(
+        "error",
+        permissionError || syncError || "Account sync is required before sending alerts."
+      );
+      return;
+    }
+    if (!permissions.canDispatchAlerts) return;
     setSendingEmail(true);
     try {
       const token = await getIdToken();
@@ -200,6 +230,18 @@ export function WorkerProfileDrawer({
         read: false,
       });
 
+      await updateWorker(
+        worker.id,
+        {
+          fullName: worker.fullName,
+          remindersSent: {
+            ...(worker.remindersSent || {}),
+            [threshold]: new Date().toISOString(),
+          },
+        },
+        actor
+      ).catch(() => {});
+
       await writeAuditLog(actor, {
         action: "DISPATCH_ALERT",
         entityType: "Alert",
@@ -254,17 +296,35 @@ export function WorkerProfileDrawer({
             />
           </div>
 
-          {permissions.canDispatchAlerts && (
-            <button
-              type="button"
-              onClick={() => void handleSendExpiryAlert()}
-              disabled={sendingEmail}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1a365d] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#13294b] disabled:opacity-60"
-            >
-              <Mail className="h-3.5 w-3.5 text-[#d4af37]" />
-              {sendingEmail ? "Sending Alert..." : "Send Expiry Alert"}
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {permissions.canManageCos && (
+              <Link
+                href={`/cos?action=new&workerId=${worker.id}`}
+                className="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#1a365d] hover:bg-slate-100"
+              >
+                Assign CoS
+              </Link>
+            )}
+            {permissions.canCreateApplications && (
+              <Link
+                href={`/applications?action=new&workerId=${worker.id}`}
+                className="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#1a365d] hover:bg-slate-100"
+              >
+                Start Application
+              </Link>
+            )}
+            {permissions.canDispatchAlerts && (
+              <button
+                type="button"
+                onClick={() => void handleSendExpiryAlert()}
+                disabled={sendingEmail}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1a365d] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#13294b] disabled:opacity-60"
+              >
+                <Mail className="h-3.5 w-3.5 text-[#d4af37]" />
+                {sendingEmail ? "Sending Alert..." : "Send Expiry Alert"}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Profile Tabs */}

@@ -86,17 +86,18 @@ export function CosView() {
     (c) => c.cosType === "Undefined" && (c.status === "Assigned" || c.status === "Used")
   ).length;
 
-  const openCreateModal = () => {
+  const openCreateModal = (preselectedWorkerId = "") => {
     setEditingCos(null);
     setFormErr(null);
     setCosNumber(`C2G9Z${Math.floor(10000 + Math.random() * 89999)}X`);
     setCosType("Defined");
-    setStatus("Available");
-    setWorkerId("");
-    setJobTitle("");
-    setSocCode("1161");
-    setSalaryGbp("38700");
-    setBranch(BRANCHES[0]);
+    const preWorker = workers.find((w) => w.id === preselectedWorkerId);
+    setStatus(preWorker ? "Assigned" : "Available");
+    setWorkerId(preWorker ? preWorker.id : "");
+    setJobTitle(preWorker ? preWorker.jobTitle : "");
+    setSocCode(preWorker ? preWorker.socCode : "1161");
+    setSalaryGbp(preWorker ? String(preWorker.salaryGbp) : "38700");
+    setBranch(preWorker ? preWorker.branch : BRANCHES[0]);
     const today = new Date().toISOString().slice(0, 10);
     const in90 = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
     setIssueDate(today);
@@ -182,7 +183,14 @@ export function CosView() {
 
   const handleSaveQuota = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actor || !permissions.canAdjustQuota) return;
+    if (!actor) {
+      pushToast(
+        "error",
+        permissionError || syncError || "Account sync is required before updating quotas."
+      );
+      return;
+    }
+    if (!permissions.canAdjustQuota) return;
     const parsed = quotaSettingsSchema.safeParse({
       definedQuotaTotal: Number(definedTotal),
       undefinedQuotaTotal: Number(undefinedTotal),
@@ -193,20 +201,31 @@ export function CosView() {
       pushToast("error", parsed.error.issues[0]?.message || "Invalid quota input.");
       return;
     }
-    await saveSettingsDoc("quotas", parsed.data, actor);
-    pushToast("success", "Annual CoS quota settings updated.");
-    setQuotaModalOpen(false);
+    try {
+      await saveSettingsDoc("quotas", parsed.data, actor);
+      pushToast("success", "Annual CoS quota settings updated.");
+      setQuotaModalOpen(false);
+    } catch (err) {
+      pushToast("error", getFriendlyErrorMessage(err, "Failed to update quota settings."));
+    }
   };
 
   const confirmDelete = async () => {
-    if (!actor || !permissions.canManageUsers || !deleteTarget) return;
+    if (!actor) {
+      pushToast(
+        "error",
+        permissionError || syncError || "Account sync is required before deleting CoS records."
+      );
+      return;
+    }
+    if (!permissions.canManageUsers || !deleteTarget) return;
     setDeleting(true);
     try {
       await deleteCosAllocation(deleteTarget.id, deleteTarget.cosNumber, actor);
       pushToast("success", `Deleted CoS ${deleteTarget.cosNumber}.`);
       setDeleteTarget(null);
     } catch (err) {
-      pushToast("error", err instanceof Error ? err.message : "Delete failed.");
+      pushToast("error", getFriendlyErrorMessage(err, "Delete failed."));
     } finally {
       setDeleting(false);
     }
@@ -215,9 +234,9 @@ export function CosView() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("action") === "new" && permissions.canManageCos) {
-      openCreateModal();
+      openCreateModal(params.get("workerId") || "");
     }
-  }, [permissions.canManageCos]);
+  }, [permissions.canManageCos, workers.length]);
 
   const hasActiveFilters =
     Boolean(localSearch) ||
@@ -322,7 +341,7 @@ export function CosView() {
           {permissions.canManageCos && (
             <button
               type="button"
-              onClick={openCreateModal}
+              onClick={() => openCreateModal()}
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#1a365d] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#13294b]"
             >
               <Plus className="h-4 w-4 text-[#d4af37]" />

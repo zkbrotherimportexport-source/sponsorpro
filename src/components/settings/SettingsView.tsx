@@ -23,7 +23,7 @@ import {
   updateTeamUserRole,
 } from "@/lib/firebase/firestore-service";
 import { seedZkBrothersData } from "@/lib/firebase/seed";
-import { formatDateTime } from "@/lib/utils";
+import { formatDateTime, getFriendlyErrorMessage } from "@/lib/utils";
 import type {
   IntegrationSettings,
   OrgSettings,
@@ -33,13 +33,14 @@ import type {
 type SettingsTab = "organization" | "team" | "integrations" | "audit";
 
 export function SettingsView() {
-  const { actor, profile, permissions, getIdToken, sendResetEmail, updateOwnAccount } = useAuth();
+  const { actor, profile, permissions, permissionError, getIdToken, sendResetEmail, updateOwnAccount } = useAuth();
   const {
     orgSettings,
     integrationSettings,
     teamUsers,
     auditLogs,
     workers,
+    syncError,
     globalSearch,
   } = useData();
 
@@ -99,7 +100,11 @@ export function SettingsView() {
 
   const handleSaveOrg = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actor || !permissions.canManageSettings) return;
+    if (!actor) {
+      pushToast("error", permissionError || syncError || "Account sync is required.");
+      return;
+    }
+    if (!permissions.canManageSettings) return;
     const parsed = orgSettingsSchema.safeParse(orgForm);
     if (!parsed.success) {
       pushToast("error", parsed.error.issues[0]?.message || "Invalid organization data.");
@@ -110,7 +115,7 @@ export function SettingsView() {
       await saveSettingsDoc("organization", parsed.data, actor);
       pushToast("success", "Organization profile saved.");
     } catch (err) {
-      pushToast("error", err instanceof Error ? err.message : "Save failed.");
+      pushToast("error", getFriendlyErrorMessage(err, "Save failed."));
     } finally {
       setSavingOrg(false);
     }
@@ -118,13 +123,17 @@ export function SettingsView() {
 
   const handleSaveIntegrations = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actor || !permissions.canManageSettings) return;
+    if (!actor) {
+      pushToast("error", permissionError || syncError || "Account sync is required.");
+      return;
+    }
+    if (!permissions.canManageSettings) return;
     setSavingInt(true);
     try {
       await saveSettingsDoc("integrations", intForm, actor);
       pushToast("success", "Storage and email alert settings saved.");
     } catch (err) {
-      pushToast("error", err instanceof Error ? err.message : "Save failed.");
+      pushToast("error", getFriendlyErrorMessage(err, "Save failed."));
     } finally {
       setSavingInt(false);
     }
@@ -166,22 +175,34 @@ export function SettingsView() {
   };
 
   const handleSeedDemo = async () => {
-    if (!actor || !permissions.canSeedDemo) return;
+    if (!actor) {
+      pushToast("error", permissionError || syncError || "Account sync is required.");
+      return;
+    }
+    if (!permissions.canSeedDemo) return;
     setSeeding(true);
     try {
       await seedZkBrothersData(actor);
       pushToast("success", "Sample ZK Brothers records populated.");
     } catch (err) {
-      pushToast("error", err instanceof Error ? err.message : "Seed failed.");
+      pushToast("error", getFriendlyErrorMessage(err, "Seed failed."));
     } finally {
       setSeeding(false);
     }
   };
 
   const handleRoleChange = async (uid: string, fullName: string, role: UserRole) => {
-    if (!actor || !permissions.canManageUsers) return;
-    await updateTeamUserRole(uid, fullName, { role }, actor);
-    pushToast("success", `Updated ${fullName}'s role to ${role}.`);
+    if (!actor) {
+      pushToast("error", permissionError || syncError || "Account sync is required.");
+      return;
+    }
+    if (!permissions.canManageUsers) return;
+    try {
+      await updateTeamUserRole(uid, fullName, { role }, actor);
+      pushToast("success", `Updated ${fullName}'s role to ${role}.`);
+    } catch (err) {
+      pushToast("error", getFriendlyErrorMessage(err, "Role update failed."));
+    }
   };
 
   const handleToggleUserActive = async (
@@ -189,9 +210,17 @@ export function SettingsView() {
     fullName: string,
     active: boolean
   ) => {
-    if (!actor || !permissions.canManageUsers) return;
-    await updateTeamUserRole(uid, fullName, { active: !active }, actor);
-    pushToast("success", `${fullName} ${!active ? "activated" : "deactivated"}.`);
+    if (!actor) {
+      pushToast("error", permissionError || syncError || "Account sync is required.");
+      return;
+    }
+    if (!permissions.canManageUsers) return;
+    try {
+      await updateTeamUserRole(uid, fullName, { active: !active }, actor);
+      pushToast("success", `${fullName} ${!active ? "activated" : "deactivated"}.`);
+    } catch (err) {
+      pushToast("error", getFriendlyErrorMessage(err, "Status update failed."));
+    }
   };
 
   const filteredAudit = useMemo(() => {

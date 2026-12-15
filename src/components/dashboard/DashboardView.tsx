@@ -27,7 +27,11 @@ import { useData } from "@/context/DataContext";
 import { StatusBadge } from "@/components/ui/Badge";
 import { ToastStack, type ToastMessage } from "@/components/ui/Toast";
 import { seedZkBrothersData } from "@/lib/firebase/seed";
-import { saveAlertLog, writeAuditLog } from "@/lib/firebase/firestore-service";
+import {
+  saveAlertLog,
+  updateWorker,
+  writeAuditLog,
+} from "@/lib/firebase/firestore-service";
 import { ZK_BRAND } from "@/lib/constants";
 import {
   formatCurrencyGbp,
@@ -189,7 +193,14 @@ export function DashboardView() {
   };
 
   const handleQuickEmailReminder = async (worker: Worker) => {
-    if (!actor || !permissions.canDispatchAlerts) return;
+    if (!actor) {
+      pushToast(
+        "error",
+        permissionError || syncError || "Account sync is required before sending alerts."
+      );
+      return;
+    }
+    if (!permissions.canDispatchAlerts) return;
     setSendingQuickAlertId(worker.id);
     try {
       const token = await getIdToken();
@@ -273,6 +284,18 @@ export function DashboardView() {
         sentByName: actor.name,
         read: false,
       });
+
+      await updateWorker(
+        worker.id,
+        {
+          fullName: worker.fullName,
+          remindersSent: {
+            ...(worker.remindersSent || {}),
+            [threshold]: new Date().toISOString(),
+          },
+        },
+        actor
+      ).catch(() => {});
 
       await writeAuditLog(actor, {
         action: "DISPATCH_ALERT",

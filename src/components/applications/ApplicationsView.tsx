@@ -50,8 +50,16 @@ const DEFAULT_CHECKLIST: ApplicationChecklist = {
 
 export function ApplicationsView() {
   const { actor, permissions, permissionError, getIdToken } = useAuth();
-  const { applications, workers, integrationSettings, orgSettings, syncing, syncError, globalSearch } =
-    useData();
+  const {
+    applications,
+    workers,
+    cosAllocations,
+    integrationSettings,
+    orgSettings,
+    syncing,
+    syncError,
+    globalSearch,
+  } = useData();
 
   const [localSearch, setLocalSearch] = useState("");
   const [stageFilter, setStageFilter] = useState("All");
@@ -86,6 +94,7 @@ export function ApplicationsView() {
   // Review workflow state
   const [checklist, setChecklist] = useState<ApplicationChecklist>(DEFAULT_CHECKLIST);
   const [decisionNote, setDecisionNote] = useState("");
+  const [newVisaExpiry, setNewVisaExpiry] = useState("");
   const [notifyWorker, setNotifyWorker] = useState(true);
   const [transitioning, setTransitioning] = useState(false);
 
@@ -95,13 +104,14 @@ export function ApplicationsView() {
     setTimeout(() => setToasts((p) => p.filter((t) => t.id !== id)), 4500);
   };
 
-  const openCreateModal = () => {
+  const openCreateModal = (preselectedWorkerId = "") => {
     setFormErr(null);
     setRefNum(`APP-ZKB-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`);
-    const first = workers[0];
-    setWorkerId(first?.id || "");
-    setVisaRoute(first?.visaType || "Skilled Worker");
-    setCosNumber(first?.cosNumber || "");
+    const targetWorker =
+      workers.find((w) => w.id === preselectedWorkerId) || workers[0];
+    setWorkerId(targetWorker?.id || "");
+    setVisaRoute(targetWorker?.visaType || "Skilled Worker");
+    setCosNumber(targetWorker?.cosNumber || "");
     setAppType("Visa Extension");
     setPriority("Standard");
     setTargetDate(new Date(Date.now() + 21 * 86400000).toISOString().slice(0, 10));
@@ -182,11 +192,19 @@ export function ApplicationsView() {
     setReviewApp(app);
     setChecklist(app.checklist || DEFAULT_CHECKLIST);
     setDecisionNote(app.reviewNotes || "");
+    setNewVisaExpiry("");
     setNotifyWorker(true);
   };
 
   const handleTransition = async (nextStage: ApplicationStage) => {
-    if (!actor || !reviewApp) return;
+    if (!actor) {
+      pushToast(
+        "error",
+        permissionError || syncError || "Account sync is required before updating stages."
+      );
+      return;
+    }
+    if (!reviewApp) return;
 
     if (
       (nextStage === "Approved" || nextStage === "Rejected") &&
@@ -238,7 +256,10 @@ export function ApplicationsView() {
         },
         actor,
         auditAction,
-        `Application ${reviewApp.referenceNumber} transitioned to ${nextStage}`
+        `Application ${reviewApp.referenceNumber} transitioned to ${nextStage}`,
+        nextStage === "Approved" && newVisaExpiry
+          ? { newVisaExpiry }
+          : undefined
       );
 
       // Optional email notification on stage update
@@ -288,7 +309,7 @@ export function ApplicationsView() {
     } catch (err) {
       pushToast(
         "error",
-        err instanceof Error ? err.message : "Failed to update application stage."
+        getFriendlyErrorMessage(err, "Failed to update application stage.")
       );
     } finally {
       setTransitioning(false);
@@ -296,7 +317,14 @@ export function ApplicationsView() {
   };
 
   const handleSaveChecklistOnly = async () => {
-    if (!actor || !reviewApp) return;
+    if (!actor) {
+      pushToast(
+        "error",
+        permissionError || syncError || "Account sync is required before saving checklists."
+      );
+      return;
+    }
+    if (!reviewApp) return;
     setTransitioning(true);
     try {
       await updateApplication(
@@ -313,20 +341,29 @@ export function ApplicationsView() {
       );
       pushToast("success", "Checklist & review notes saved.");
       setReviewApp(null);
+    } catch (err) {
+      pushToast("error", getFriendlyErrorMessage(err, "Failed to save checklist."));
     } finally {
       setTransitioning(false);
     }
   };
 
   const confirmDelete = async () => {
-    if (!actor || !permissions.canDeleteWorkers || !deleteTarget) return;
+    if (!actor) {
+      pushToast(
+        "error",
+        permissionError || syncError || "Account sync is required before deleting applications."
+      );
+      return;
+    }
+    if (!permissions.canDeleteWorkers || !deleteTarget) return;
     setDeleting(true);
     try {
       await deleteApplication(deleteTarget.id, deleteTarget.referenceNumber, actor);
       pushToast("success", `Deleted ${deleteTarget.referenceNumber}.`);
       setDeleteTarget(null);
     } catch (err) {
-      pushToast("error", err instanceof Error ? err.message : "Delete failed.");
+      pushToast("error", getFriendlyErrorMessage(err, "Delete failed."));
     } finally {
       setDeleting(false);
     }
@@ -335,7 +372,7 @@ export function ApplicationsView() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("action") === "new" && permissions.canCreateApplications) {
-      openCreateModal();
+      openCreateModal(params.get("workerId") || "");
     }
   }, [permissions.canCreateApplications, workers.length]);
 
@@ -457,7 +494,7 @@ export function ApplicationsView() {
           {permissions.canCreateApplications && (
             <button
               type="button"
-              onClick={openCreateModal}
+              onClick={() => openCreateModal()}
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1a365d] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#13294b]"
             >
               <Plus className="h-4 w-4 text-[#d4af37]" />
@@ -878,10 +915,26 @@ export function ApplicationsView() {
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Linked CoS #</label>
               <input
+                list="app-cos-suggestions"
                 value={cosNumber}
                 onChange={(e) => setCosNumber(e.target.value)}
+                placeholder="Select or enter CoS #"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm uppercase"
               />
+              <datalist id="app-cos-suggestions">
+                {cosAllocations
+                  .filter(
+                    (c) =>
+                      c.status === "Available" ||
+                      c.status === "Assigned" ||
+                      c.workerId === workerId
+                  )
+                  .map((c) => (
+                    <option key={c.id} value={c.cosNumber}>
+                      {c.cosType} · {c.workerName || "Unassigned"} ({c.status})
+                    </option>
+                  ))}
+              </datalist>
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Target Decision Date *</label>
@@ -1058,6 +1111,20 @@ export function ApplicationsView() {
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                 />
               </div>
+
+              {permissions.canApproveApplications && reviewApp.status !== "Approved" && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    New Visa Expiry Date on Approval (optional — syncs Worker profile)
+                  </label>
+                  <input
+                    type="date"
+                    value={newVisaExpiry}
+                    onChange={(e) => setNewVisaExpiry(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs sm:w-64"
+                  />
+                </div>
+              )}
 
               {permissions.canDispatchAlerts && (
                 <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
