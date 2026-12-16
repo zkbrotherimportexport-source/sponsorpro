@@ -4,17 +4,18 @@ import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { ZK_BRAND } from "@/lib/constants";
 
-function resolveSignInIdentifier(raw: string): string {
+function resolveSignInCandidates(raw: string): string[] {
   const trimmed = raw.trim();
-  if (!trimmed) return "";
+  if (!trimmed) return [];
   if (!trimmed.includes("@")) {
-    return `${trimmed}@zkbrothers.uk`;
+    return [`${trimmed.toLowerCase()}@zkbrothers.uk`, `${trimmed.toLowerCase()}@zkbrothers.com`];
   }
   const [, domain = ""] = trimmed.split("@");
   if (!domain.includes(".")) {
-    return `${trimmed}.uk`;
+    const lower = trimmed.toLowerCase();
+    return [`${lower}.uk`, `${lower}.com`];
   }
-  return trimmed;
+  return [trimmed];
 }
 
 function SkyNavArrowIcon() {
@@ -94,7 +95,8 @@ export function AuthScreen() {
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
 
   const trimmedId = userId.trim();
-  const resolvedEmail = resolveSignInIdentifier(trimmedId);
+  const candidates = resolveSignInCandidates(trimmedId);
+  const resolvedEmail = candidates[0] || "";
   const usesAlias = Boolean(trimmedId) && resolvedEmail.toLowerCase() !== trimmedId.toLowerCase();
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -109,7 +111,21 @@ export function AuthScreen() {
 
     setBusy(true);
     try {
-      await signIn(resolvedEmail, password);
+      let lastErr: unknown = null;
+      for (let i = 0; i < candidates.length; i++) {
+        try {
+          await signIn(candidates[i], password);
+          return;
+        } catch (err: unknown) {
+          lastErr = err;
+          const raw = err instanceof Error ? err.message : "";
+          const canRetryAlias =
+            i < candidates.length - 1 &&
+            (raw.includes("auth/invalid-credential") || raw.includes("auth/user-not-found"));
+          if (!canRetryAlias) throw err;
+        }
+      }
+      if (lastErr) throw lastErr;
     } catch (err: unknown) {
       const raw = err instanceof Error ? err.message : "Sign in failed";
       if (raw.includes("auth/invalid-credential") || raw.includes("auth/invalid-email")) {
