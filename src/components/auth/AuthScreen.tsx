@@ -99,6 +99,7 @@ export function AuthScreen() {
   const { signIn } = useAuth();
   const [userId, setUserId] = useState("");
   const [password, setPassword] = useState("");
+  const [activePage, setActivePage] = useState<"login" | "home">("login");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
@@ -201,6 +202,15 @@ export function AuthScreen() {
     setInfoNotice(null);
   };
 
+  const goToLogin = () => {
+    setActivePage("login");
+    setError(null);
+    setInfoNotice(null);
+    requestAnimationFrame(() => {
+      document.getElementById("portal-user-id")?.focus();
+    });
+  };
+
   return (
     <div className="min-h-dvh overflow-x-hidden bg-white py-1 text-slate-900 sm:py-2">
       <div
@@ -257,7 +267,9 @@ export function AuthScreen() {
 
               {/* Main Navy Breadcrumb Band */}
               <div className="bg-[#12325f] px-4 py-1 text-[11px] text-white">
-                You are here &gt; Sponsorship management system &gt; SMS log in
+                {activePage === "home"
+                  ? "You are here > Sponsorship management system > SMS"
+                  : "You are here > Sponsorship management system > SMS log in"}
               </div>
 
               {/* Lower stepped left ledge */}
@@ -282,17 +294,15 @@ export function AuthScreen() {
           {[
             {
               label: "Home",
-              onClick: () =>
-                setInfoNotice(
-                  `${PORTAL_BRAND.appName} — ${PORTAL_BRAND.tagline} for Visa, CoS Allocation & Workforce Compliance.`
-                ),
+              onClick: () => {
+                setActivePage("home");
+                setError(null);
+                setInfoNotice(null);
+              },
             },
             {
               label: "Log in",
-              onClick: () => {
-                setInfoNotice(null);
-                document.getElementById("portal-user-id")?.focus();
-              },
+              onClick: goToLogin,
             },
             {
               label: "Contact",
@@ -314,15 +324,83 @@ export function AuthScreen() {
           ))}
         </nav>
 
-        {/* Center Guidance + Login Table */}
+        {/* Center Guidance + Login Table / Home Page */}
         <main className="min-w-0 space-y-2 text-[12px] leading-[1.35] text-[#222222]">
-          <h1 className="text-[15px] font-bold text-[#0f2b56]">
-            SMS log in
-          </h1>
+          {activePage === "home" ? (
+            <>
+              <h1 className="text-[15px] font-bold text-[#0f2b56]">
+                Sponsorship management system (SMS)
+              </h1>
 
-          <p>
-            You must hold a sponsor licence to be able to log into SMS.
-          </p>
+              <p>
+                Welcome to SMS. You must hold a sponsor licence to be able to
+                log in to SMS. If you do not hold a licence, or you want to add
+                a route to an existing licence, please use the{" "}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInfoNotice(
+                      "Accounts are provisioned by your System Administrator through the portal user management workflow."
+                    )
+                  }
+                  className="text-[#12325f] underline hover:text-[#0d2446]"
+                >
+                  sponsor application
+                </button>
+                .
+              </p>
+
+              <div className="pt-0.5 leading-[1.4]">
+                <div>
+                  <button
+                    type="button"
+                    onClick={goToLogin}
+                    className="font-bold text-[#0f2b56] underline hover:text-[#0d2446]"
+                  >
+                    Log in
+                  </button>
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setInfoNotice(
+                        "SMS Help: Select Log in and enter your assigned Level 1 or Level 2 User ID and password. Contact your System Administrator if you require assistance."
+                      )
+                    }
+                    className="text-[#12325f] underline hover:text-[#0d2446]"
+                  >
+                    Help (opens in a new window)
+                  </button>{" "}
+                  <button
+                    type="button"
+                    onClick={goToLogin}
+                    className="text-[#12325f] underline hover:text-[#0d2446]"
+                  >
+                    Log in
+                  </button>
+                </div>
+              </div>
+
+              <p className="pt-1">
+                Log in to SMS using your assigned user ID and password.
+              </p>
+
+              {infoNotice && (
+                <div className="border border-[#c9dced] bg-[#eef5fb] px-2.5 py-1.5 text-xs text-[#12325f]">
+                  {infoNotice}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <h1 className="text-[15px] font-bold text-[#0f2b56]">
+                SMS log in
+              </h1>
+
+              <p>
+                You must hold a sponsor licence to be able to log into SMS.
+              </p>
 
           <p>
             If you don&apos;t hold a licence or you want to add a route to an
@@ -466,6 +544,8 @@ export function AuthScreen() {
               </button>
             </div>
           </form>
+            </>
+          )}
         </main>
 
         {/* Right SEE ALSO Sidebar */}
