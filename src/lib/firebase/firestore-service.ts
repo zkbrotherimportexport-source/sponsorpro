@@ -1223,19 +1223,32 @@ export async function syncAndMigrateComplianceWorkspace(
     }
   }
 
-  if (actor.role === "Admin") {
-    const [orgSnap, intSnap] = await Promise.all([
-      getDoc(doc(db, "settings", "organization")),
-      getDoc(doc(db, "settings", "integrations")),
-    ]);
+  const orgSnap = await getDoc(doc(db, "settings", "organization"));
+  const orgRaw = orgSnap.exists()
+    ? (orgSnap.data() as OrgSettings & { recordsSyncedV1?: boolean })
+    : undefined;
 
-    const orgRaw = orgSnap.exists()
-      ? (orgSnap.data() as OrgSettings & { recordsSyncedV1?: boolean })
-      : undefined;
+  if (!orgRaw?.recordsSyncedV1) {
+    const coreCosSet = new Set(
+      CORE_EXPANSION_RECORDS.map((r) => r.cosNumber.trim().toUpperCase())
+    );
+    const hasCoreWorker = workersSnap.docs.some((d) =>
+      coreCosSet.has(String((d.data() as Worker).cosNumber || "").trim().toUpperCase())
+    );
+    const staffSyncedFlag =
+      typeof window !== "undefined" &&
+      window.localStorage.getItem("sponsorpro_core_workers_synced_v1") === "1";
 
-    if (!orgRaw?.recordsSyncedV1) {
+    if (actor.role === "Admin" || actor.role === "Manager" || (!hasCoreWorker && !staffSyncedFlag)) {
       await ensureCoreExpansionRecords(actor, { writeAudit: false });
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("sponsorpro_core_workers_synced_v1", "1");
+      }
     }
+  }
+
+  if (actor.role === "Admin") {
+    const intSnap = await getDoc(doc(db, "settings", "integrations"));
 
     const baseOrg = orgRaw
       ? { ...DEFAULT_ORG_SETTINGS, ...orgRaw }

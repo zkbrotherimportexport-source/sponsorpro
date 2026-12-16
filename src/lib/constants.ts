@@ -259,6 +259,16 @@ export function sanitizeQuotaSettings(raw: QuotaSettings): QuotaSettings {
   return raw;
 }
 
+export function sanitizeLegacyAuditText(text?: string): string {
+  if (!text) return "";
+  return text
+    .replace(/\bAPP-ZKB-/gi, "APP-SP-")
+    .replace(/\bZKB-/gi, "SP-")
+    .replace(/Skilled Worker/gi, "Global Business Mobility")
+    .replace(/zkbrotherimportexport(@gmail\.com)?/gi, "Administrator")
+    .replace(/ZK\s*Brothers?/gi, "SponsorPro");
+}
+
 export function sanitizeIntegrationSettings(
   raw: IntegrationSettings
 ): IntegrationSettings {

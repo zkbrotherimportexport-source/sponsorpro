@@ -14,6 +14,7 @@ import {
   normalizeBrandPrefix,
   normalizeVisaRoute,
   sanitizeIntegrationSettings,
+  sanitizeLegacyAuditText,
   sanitizeOrgSettings,
   sanitizeQuotaSettings,
 } from "@/lib/constants";
@@ -166,7 +167,16 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       subscribeCollection<AuditLog>(
         "auditLogs",
         "createdAt",
-        setAuditLogs,
+        (rows) => {
+          setAuditLogs(
+            rows.map((l) => ({
+              ...l,
+              actorName: sanitizeLegacyAuditText(l.actorName),
+              entityName: sanitizeLegacyAuditText(l.entityName),
+              details: sanitizeLegacyAuditText(l.details),
+            }))
+          );
+        },
         handleErr,
         250
       ),
