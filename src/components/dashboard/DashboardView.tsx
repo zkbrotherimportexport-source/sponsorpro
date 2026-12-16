@@ -8,16 +8,12 @@ import {
   ArrowRight,
   Award,
   BellRing,
-  Building2,
   CheckCircle2,
   Clock,
   Database,
-  ExternalLink,
   FileCheck2,
   FileText,
-  Globe,
   Mail,
-  ShieldCheck,
   Sparkles,
   Users,
   X,
@@ -32,7 +28,6 @@ import {
   updateWorker,
   writeAuditLog,
 } from "@/lib/firebase/firestore-service";
-import { ZK_BRAND } from "@/lib/constants";
 import {
   formatCurrencyGbp,
   formatDate,
@@ -892,7 +887,7 @@ export function DashboardView() {
         </section>
       </div>
 
-      {/* Bottom Grid: Recent Activities + Business & Vault Summary */}
+      {/* Bottom Grid: Recent Activities + Document Vault Summary */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Recent Activities */}
         <section className="rounded-2xl border border-slate-200 bg-white shadow-xs lg:col-span-7">
@@ -941,7 +936,7 @@ export function DashboardView() {
           </div>
         </section>
 
-        {/* ZK Brothers Business & Document Vault Card */}
+        {/* Document Vault Status Card */}
         <section className="space-y-4 lg:col-span-5">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="flex items-center justify-between">
@@ -981,49 +976,6 @@ export function DashboardView() {
                 </span>
               </div>
             )}
-          </div>
-
-          <div className="rounded-2xl bg-[#1a365d] p-5 text-white shadow-xs">
-            <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white p-1">
-                <img
-                  src={ZK_BRAND.logoPath}
-                  alt="ZK Brothers"
-                  className="h-full w-full object-contain"
-                />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-white">
-                  {orgSettings.legalEntity}
-                </h3>
-                <p className="text-xs text-[#f6e05e]">
-                  Authorising Officer: {orgSettings.authorisingOfficer}
-                </p>
-              </div>
-            </div>
-            <div className="mt-4 space-y-2 text-xs text-slate-200">
-              <div className="flex items-start gap-2">
-                <Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#d4af37]" />
-                <span>{orgSettings.ukAddress}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#d4af37]" />
-                <span>{orgSettings.intlAddress}</span>
-              </div>
-              <div className="pt-1 flex flex-wrap items-center gap-4">
-                <a
-                  href={orgSettings.website}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 font-semibold text-[#f6e05e] hover:underline"
-                >
-                  <Globe className="h-3.5 w-3.5" />
-                  zkbrothers.uk
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-                <span>{orgSettings.contactPhone}</span>
-              </div>
-            </div>
           </div>
         </section>
       </div>
