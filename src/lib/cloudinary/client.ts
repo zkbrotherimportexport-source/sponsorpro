@@ -43,7 +43,7 @@ export async function uploadToCloudinary(params: {
 }): Promise<CloudinaryUploadResult> {
   const cloudName = params.cloudName.trim();
   const uploadPreset = params.uploadPreset.trim();
-  const folder = params.folder?.trim() || "zkbrothers/sponsorpro-documents";
+  const folder = params.folder?.trim() || "sponsorpro/documents";
 
   if (!cloudName) {
     throw new Error(

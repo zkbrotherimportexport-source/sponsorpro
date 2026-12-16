@@ -760,7 +760,7 @@ export function AlertsView() {
                 const w = workers.find((x) => x.id === id);
                 if (w) {
                   setRecipientEmail(w.email);
-                  setSubject(`ZK Brothers Compliance Notice — ${w.fullName}`);
+                  setSubject(`Compliance Notice — ${w.fullName}`);
                 }
               }}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
@@ -858,7 +858,7 @@ export function AlertsView() {
           <div className="space-y-4 text-xs">
             <div className="overflow-hidden rounded-xl border border-slate-200">
               <div className="border-b-4 border-[#d4af37] bg-[#1a365d] px-5 py-4 text-white">
-                <div className="text-sm font-bold">ZK BROTHERS · SponsorPro</div>
+                <div className="text-sm font-bold">SponsorPro · Compliance Portal</div>
                 <div className="text-[11px] text-slate-200">
                   UKVI Sponsor Compliance &amp; Visa Expiry Automated Notice
                 </div>
@@ -871,7 +871,7 @@ export function AlertsView() {
                   — Action Required for {previewItem.worker.fullName}
                 </div>
                 <p>
-                  Dear {previewItem.worker.fullName} &amp; ZK Brothers Compliance Team,
+                  Dear {previewItem.worker.fullName} &amp; Compliance Team,
                 </p>
                 <p>
                   This automated <strong>{previewItem.milestone.toUpperCase()}</strong>{" "}

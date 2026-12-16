@@ -22,7 +22,8 @@ import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
 import { StatusBadge } from "@/components/ui/Badge";
 import { ToastStack, type ToastMessage } from "@/components/ui/Toast";
-import { seedZkBrothersData } from "@/lib/firebase/seed";
+import { seedComplianceData } from "@/lib/firebase/seed";
+import { getTotalQuotaCap } from "@/lib/constants";
 import {
   saveAlertLog,
   updateWorker,
@@ -112,8 +113,7 @@ export function DashboardView() {
   const undefinedUsed = cosAllocations.filter(
     (c) => c.cosType === "Undefined" && (c.status === "Assigned" || c.status === "Used")
   ).length;
-  const totalQuotaCap =
-    quotaSettings.definedQuotaTotal + quotaSettings.undefinedQuotaTotal;
+  const totalQuotaCap = getTotalQuotaCap(quotaSettings);
   const totalQuotaUsed = definedUsed + undefinedUsed;
   const quotaPct =
     totalQuotaCap > 0 ? Math.min(100, Math.round((totalQuotaUsed / totalQuotaCap) * 100)) : 0;
@@ -178,8 +178,8 @@ export function DashboardView() {
     }
     setSeeding(true);
     try {
-      await seedZkBrothersData(actor);
-      pushToast("success", "ZK Brothers sample workforce, CoS, applications & alerts loaded.");
+      await seedComplianceData(actor);
+      pushToast("success", "Sponsored workers, CoS records, applications & alerts loaded.");
     } catch (err) {
       pushToast("error", getFriendlyErrorMessage(err, "Failed to load sample data."));
     } finally {
@@ -508,7 +508,7 @@ export function DashboardView() {
                 No Sponsored Workers Yet
               </h2>
               <p className="text-xs text-slate-500">
-                Add your first worker under Workers{permissions.canSeedDemo ? " or load ZK Brothers sample data to preview analytics" : ""}.
+                Add your first worker under Workers{permissions.canSeedDemo ? " or load CoS & worker records to preview analytics" : ""}.
               </p>
             </div>
           </div>
@@ -853,7 +853,7 @@ export function DashboardView() {
             Workforce by Branch Location
           </h2>
           <p className="text-xs text-slate-500">
-            Distribution of sponsored personnel across ZK Brothers worksites
+            Distribution of sponsored personnel across branch locations
           </p>
 
           <div className="mt-4 space-y-3">

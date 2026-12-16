@@ -1,4 +1,4 @@
-import { ZK_BRAND } from "@/lib/constants";
+import { PORTAL_BRAND } from "@/lib/constants";
 
 const BREVO_API_BASE = "https://api.brevo.com/v3";
 
@@ -23,8 +23,8 @@ export interface BrevoSendResult {
 export function getBrevoConfig() {
   const apiKey = process.env.BREVO_API_KEY || "";
   const smtpKey = process.env.BREVO_SMTP_KEY || "";
-  const senderName = process.env.BREVO_SENDER_NAME || "ZK Brothers SponsorPro";
-  const senderEmail = process.env.BREVO_SENDER_EMAIL || ZK_BRAND.email;
+  const senderName = process.env.BREVO_SENDER_NAME || PORTAL_BRAND.appName;
+  const senderEmail = process.env.BREVO_SENDER_EMAIL || PORTAL_BRAND.email;
   return {
     apiKey,
     smtpKey,
@@ -59,7 +59,7 @@ export async function testBrevoConnection(): Promise<{
       return {
         ok: true,
         email: data.email || senderEmail,
-        companyName: data.companyName || ZK_BRAND.companyName,
+        companyName: data.companyName || PORTAL_BRAND.appName,
         plan: Array.isArray(data.plan) && data.plan[0] ? data.plan[0].type : "active",
       };
     }
@@ -82,7 +82,7 @@ export async function testBrevoConnection(): Promise<{
         return {
           ok: true,
           email: senderEmail,
-          companyName: ZK_BRAND.companyName,
+          companyName: PORTAL_BRAND.appName,
           plan: `SMTP Scoped (${smtpData.delivered ?? 0} delivered)`,
         };
       }
@@ -214,7 +214,7 @@ export function buildExpiryAlertHtml(params: {
               <table width="100%" cellspacing="0" cellpadding="0">
                 <tr>
                   <td>
-                    <div style="font-size:20px;font-weight:700;color:#ffffff;letter-spacing:-0.3px;">ZK BROTHERS · SponsorPro</div>
+                    <div style="font-size:20px;font-weight:700;color:#ffffff;letter-spacing:-0.3px;">${PORTAL_BRAND.appName}</div>
                     <div style="font-size:12px;color:#e2e8f0;margin-top:4px;">UKVI Sponsor Compliance & Visa Expiry Automated Notice</div>
                   </td>
                   <td align="right">
@@ -236,7 +236,7 @@ export function buildExpiryAlertHtml(params: {
               </div>
 
               <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#334155;">
-                Dear ${params.workerName} &amp; ZK Brothers Compliance Team,
+                Dear ${params.workerName} &amp; Compliance Team,
               </p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#334155;">
                 Our automated SponsorPro monitoring system has triggered the <strong>${params.thresholdLabel}</strong> compliance milestone for the sponsorship record summarized below. Please verify right-to-work documents, CoS renewal requirements, and UKVI extension schedules promptly.
@@ -276,16 +276,14 @@ export function buildExpiryAlertHtml(params: {
               </div>
               <ul style="margin:0 0 22px;padding-left:18px;font-size:13px;line-height:1.7;color:#475569;">
                 <li>Verify valid passport (&ge; 6 months remaining) and updated Right to Work share code.</li>
-                <li>Confirm CoS extension allocation availability under ZK Brothers' annual quota.</li>
+                <li>Confirm CoS extension allocation availability under the annual sponsor quota.</li>
                 <li>Submit extension or renewal review inside SponsorPro before the UKVI cutoff.</li>
               </ul>
             </td>
           </tr>
           <tr>
             <td style="background:#f8fafc;padding:18px 28px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;line-height:1.5;">
-              <strong>${ZK_BRAND.legalEntity}</strong> · ${ZK_BRAND.website}<br/>
-              UK Office: ${ZK_BRAND.ukAddress}<br/>
-              Phone / WhatsApp: ${ZK_BRAND.phone} · Email: ${ZK_BRAND.email}
+              <strong>${PORTAL_BRAND.appName}</strong> · ${PORTAL_BRAND.tagline}
             </td>
           </tr>
         </table>
@@ -313,7 +311,7 @@ export function buildGeneralAlertHtml(params: {
         <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;">
           <tr>
             <td style="background:#1a365d;padding:22px 28px;border-bottom:4px solid #d4af37;">
-              <div style="font-size:18px;font-weight:700;color:#ffffff;">ZK BROTHERS · SponsorPro</div>
+              <div style="font-size:18px;font-weight:700;color:#ffffff;">${PORTAL_BRAND.appName}</div>
               <div style="font-size:12px;color:#e2e8f0;margin-top:4px;">Compliance &amp; Workforce Notification</div>
             </td>
           </tr>
@@ -324,12 +322,12 @@ export function buildGeneralAlertHtml(params: {
               <div style="font-size:14px;line-height:1.65;color:#334155;padding:16px;background:#f8fafc;border-radius:8px;border:1px solid #e2e8f0;margin-bottom:20px;">
                 ${safeBody}
               </div>
-              <p style="margin:0;font-size:13px;color:#64748b;">Sent by ${params.senderName} via ZK Brothers SponsorPro.</p>
+              <p style="margin:0;font-size:13px;color:#64748b;">Sent by ${params.senderName} via ${PORTAL_BRAND.appName}.</p>
             </td>
           </tr>
           <tr>
             <td style="background:#f8fafc;padding:16px 28px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">
-              ${ZK_BRAND.legalEntity} · ${ZK_BRAND.website} · ${ZK_BRAND.phone}
+              ${PORTAL_BRAND.appName} · ${PORTAL_BRAND.tagline}
             </td>
           </tr>
         </table>

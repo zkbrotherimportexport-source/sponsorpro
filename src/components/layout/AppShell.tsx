@@ -9,7 +9,6 @@ import {
   BarChart3,
   Bell,
   ChevronRight,
-  ExternalLink,
   FileCheck2,
   LayoutDashboard,
   LogOut,
@@ -25,7 +24,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
-import { ZK_BRAND } from "@/lib/constants";
+import { PORTAL_BRAND } from "@/lib/constants";
 import { StatusBadge } from "@/components/ui/Badge";
 import { cn, formatDate, getDaysUntilExpiry } from "@/lib/utils";
 
@@ -248,8 +247,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <Link href="/" className="flex items-center gap-2.5 min-w-0">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
               <img
-                src={ZK_BRAND.logoPath}
-                alt="ZK Brothers"
+                src={PORTAL_BRAND.logoPath}
+                alt={PORTAL_BRAND.appName}
                 className="h-full w-full object-contain"
               />
             </div>
@@ -257,14 +256,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   <span className="truncate text-sm font-bold tracking-tight text-[#1a365d]">
-                    {ZK_BRAND.companyName}
+                    {PORTAL_BRAND.companyName}
                   </span>
                   <span className="rounded bg-[#d4af37]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#8a6d14]">
                     PRO
                   </span>
                 </div>
                 <p className="truncate text-[11px] text-slate-500">
-                  SponsorPro Compliance
+                  {PORTAL_BRAND.tagline}
                 </p>
               </div>
             )}
@@ -297,20 +296,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {renderSidebarLinks(sidebarCollapsed)}
 
-        {/* Business Card + User Footer */}
-        <div className="border-t border-slate-200 p-3 space-y-2.5">
-          {!sidebarCollapsed && (
-            <a
-              href={ZK_BRAND.website}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 transition hover:border-[#1a365d]/30 hover:text-[#1a365d]"
-            >
-              <span className="font-medium truncate">zkbrothers.uk</span>
-              <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-            </a>
-          )}
-
+        {/* User Footer */}
+        <div className="border-t border-slate-200 p-3">
           <div
             className={cn(
               "flex items-center rounded-xl border border-slate-200 bg-white p-2",
@@ -357,15 +344,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex h-16 items-center justify-between border-b border-slate-200 px-4">
               <div className="flex items-center gap-2.5">
                 <img
-                  src={ZK_BRAND.logoPath}
-                  alt="ZK Brothers"
+                  src={PORTAL_BRAND.logoPath}
+                  alt={PORTAL_BRAND.appName}
                   className="h-9 w-9 rounded-lg border border-slate-200 object-contain p-0.5"
                 />
                 <div>
                   <div className="text-sm font-bold text-[#1a365d]">
-                    ZK Brothers
+                    {PORTAL_BRAND.appName}
                   </div>
-                  <div className="text-[11px] text-slate-500">SponsorPro</div>
+                  <div className="text-[11px] text-slate-500">
+                    {PORTAL_BRAND.tagline}
+                  </div>
                 </div>
               </div>
               <button
@@ -415,15 +404,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               aria-label="SponsorPro Dashboard"
             >
               <img
-                src={ZK_BRAND.logoPath}
-                alt="SponsorPro"
+                src={PORTAL_BRAND.logoPath}
+                alt={PORTAL_BRAND.appName}
                 className="h-full w-full object-contain"
               />
             </Link>
 
             <div className="hidden items-center gap-1.5 text-xs font-semibold text-slate-500 xl:flex shrink-0">
               <img
-                src={ZK_BRAND.logoPath}
+                src={PORTAL_BRAND.logoPath}
                 alt=""
                 className="h-4 w-4 object-contain"
               />
@@ -707,8 +696,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>
-                Your user account is currently deactivated. Contact a ZK Brothers
-                Admin to restore access.
+                Your user account is currently deactivated. Contact a System
+                Administrator to restore access.
               </span>
             </div>
           </div>

@@ -91,7 +91,7 @@ export function WorkerProfileDrawer({
         file: selectedFile,
         cloudName: integrationSettings.cloudinaryCloudName,
         uploadPreset: integrationSettings.cloudinaryUploadPreset,
-        folder: `${integrationSettings.cloudinaryFolder || "zkbrothers/sponsorpro"}/${worker.employeeCode}`,
+        folder: `${integrationSettings.cloudinaryFolder || "sponsorpro/documents"}/${worker.employeeCode}`,
         authToken: token,
         onProgress: setUploadPct,
       });

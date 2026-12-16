@@ -2,10 +2,10 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "SponsorPro · ZK Brothers Visa & Worker Management System",
+    name: "SponsorPro · Sponsorship Management System",
     short_name: "SponsorPro",
     description:
-      "Enterprise Visa, CoS Allocation, Document Vault, Compliance & Automated Expiry Alert Platform for ZK Brothers.",
+      "Enterprise Visa, CoS Allocation, Document Vault, Compliance & Automated Expiry Alert Management Platform.",
     start_url: "/",
     display: "standalone",
     background_color: "#f4f7fb",

@@ -32,9 +32,16 @@ import type {
   WorkerDocument,
 } from "@/types";
 import {
+  CORE_EXPANSION_RECORDS,
   DEFAULT_INTEGRATION_SETTINGS,
   DEFAULT_ORG_SETTINGS,
   DEFAULT_QUOTA_SETTINGS,
+  getTotalQuotaCap,
+  normalizeBrandPrefix,
+  normalizeVisaRoute,
+  sanitizeIntegrationSettings,
+  sanitizeOrgSettings,
+  sanitizeQuotaSettings,
 } from "@/lib/constants";
 import { deriveVisaStatus } from "@/lib/utils";
 
@@ -97,7 +104,7 @@ export async function createOrBootstrapUserProfile(params: {
   const now = new Date().toISOString();
   const role: UserRole = claimed ? "Staff" : "Admin";
 
-  const rawName = (params.fullName || params.email.split("@")[0] || "ZK User").trim();
+  const rawName = (params.fullName || params.email.split("@")[0] || "SponsorPro User").trim();
   const safeName = rawName.length >= 2 ? rawName : `${rawName} User`;
 
   const profile: TeamUser = {
@@ -199,6 +206,7 @@ async function assertValidCosAndQuota(
   ]);
 
   let activeCountOfType = 0;
+  let totalActiveUsed = 0;
   for (const d of cosSnap.docs) {
     const existing = d.data() as CosAllocation;
     if (d.id !== excludeCosId) {
@@ -218,19 +226,20 @@ async function assertValidCosAndQuota(
           );
         }
       }
-      if (
-        existing.cosType === candidate.cosType &&
-        (existing.status === "Assigned" || existing.status === "Used")
-      ) {
-        activeCountOfType++;
+      if (existing.status === "Assigned" || existing.status === "Used") {
+        totalActiveUsed++;
+        if (existing.cosType === candidate.cosType) {
+          activeCountOfType++;
+        }
       }
     }
   }
 
   if (candidate.status === "Assigned" || candidate.status === "Used") {
-    const quota = quotaSnap.exists()
+    const rawQuota = quotaSnap.exists()
       ? { ...DEFAULT_QUOTA_SETTINGS, ...(quotaSnap.data() as Partial<QuotaSettings>) }
       : DEFAULT_QUOTA_SETTINGS;
+    const quota = sanitizeQuotaSettings(rawQuota);
     const cap =
       candidate.cosType === "Defined"
         ? quota.definedQuotaTotal
@@ -238,6 +247,12 @@ async function assertValidCosAndQuota(
     if (activeCountOfType + 1 > cap) {
       throw new Error(
         `${candidate.cosType} CoS quota reached (${activeCountOfType}/${cap}). Increase the annual quota cap before assigning another ${candidate.cosType} CoS.`
+      );
+    }
+    const totalCap = getTotalQuotaCap(quota);
+    if (totalActiveUsed + 1 > totalCap) {
+      throw new Error(
+        `Annual sponsor licence quota reached (${totalActiveUsed}/${totalCap}). Increase the quota cap before assigning another CoS.`
       );
     }
   }
@@ -979,6 +994,299 @@ export function subscribeSettingsDoc<T>(
 export async function countWorkers(): Promise<number> {
   const snap = await getDocs(query(collection(db, "workers"), limit(1)));
   return snap.size;
+}
+
+export async function ensureCoreExpansionRecords(
+  actor: ActorMeta,
+  opts?: { writeAudit?: boolean }
+): Promise<{ insertedWorkers: number; insertedCos: number }> {
+  const now = new Date().toISOString();
+  const [orgSnap, quotaSnap, intSnap, workersSnap, cosSnap] = await Promise.all([
+    getDoc(doc(db, "settings", "organization")),
+    getDoc(doc(db, "settings", "quotas")),
+    getDoc(doc(db, "settings", "integrations")),
+    getDocs(collection(db, "workers")),
+    getDocs(collection(db, "cosAllocations")),
+  ]);
+
+  const batch = writeBatch(db);
+  let hasWrites = false;
+
+  if (actor.role === "Admin") {
+    if (!orgSnap.exists()) {
+      batch.set(doc(db, "settings", "organization"), DEFAULT_ORG_SETTINGS);
+      hasWrites = true;
+    }
+    if (!intSnap.exists()) {
+      batch.set(doc(db, "settings", "integrations"), DEFAULT_INTEGRATION_SETTINGS);
+      hasWrites = true;
+    }
+  }
+  if ((actor.role === "Admin" || actor.role === "Manager") && !quotaSnap.exists()) {
+    batch.set(doc(db, "settings", "quotas"), DEFAULT_QUOTA_SETTINGS);
+    hasWrites = true;
+  }
+
+  const existingCosByNum = new Map<string, string>();
+  cosSnap.docs.forEach((d) => {
+    const key = String((d.data() as CosAllocation).cosNumber || "").trim().toUpperCase();
+    if (key) existingCosByNum.set(key, d.id);
+  });
+
+  const existingWorkerByCos = new Map<string, string>();
+  const existingEmployeeCodes = new Set<string>();
+  const existingPassports = new Set<string>();
+  const existingEmails = new Set<string>();
+  workersSnap.docs.forEach((d) => {
+    const w = d.data() as Worker;
+    const cosKey = String(w.cosNumber || "").trim().toUpperCase();
+    if (cosKey) existingWorkerByCos.set(cosKey, d.id);
+    if (w.employeeCode) existingEmployeeCodes.add(w.employeeCode.trim().toUpperCase());
+    if (w.passportNumber) existingPassports.add(w.passportNumber.trim().toUpperCase());
+    if (w.email) existingEmails.add(w.email.trim().toLowerCase());
+  });
+
+  let insertedWorkers = 0;
+  let insertedCos = 0;
+
+  CORE_EXPANSION_RECORDS.forEach((rec, index) => {
+    const cosKey = rec.cosNumber.trim().toUpperCase();
+    const existingWorkerId = existingWorkerByCos.get(cosKey);
+    const existingCosId = existingCosByNum.get(cosKey);
+
+    const workerRef = existingWorkerId
+      ? doc(db, "workers", existingWorkerId)
+      : doc(collection(db, "workers"));
+    const cosRef = existingCosId
+      ? doc(db, "cosAllocations", existingCosId)
+      : doc(collection(db, "cosAllocations"));
+
+    if (!existingWorkerId) {
+      let codeCandidate = rec.employeeCode;
+      if (existingEmployeeCodes.has(codeCandidate.toUpperCase())) {
+        codeCandidate = `SP-UK-${201 + index}`;
+      }
+      existingEmployeeCodes.add(codeCandidate.toUpperCase());
+
+      let passportCandidate = rec.passportNumber;
+      if (existingPassports.has(passportCandidate.toUpperCase())) {
+        passportCandidate = `PK${rec.cosNumber.replace(/\D/g, "") || 770 + index}`;
+      }
+      existingPassports.add(passportCandidate.toUpperCase());
+
+      let emailCandidate = rec.email;
+      if (existingEmails.has(emailCandidate.toLowerCase())) {
+        emailCandidate = `${rec.cosNumber.toLowerCase()}@company-staff.uk`;
+      }
+      existingEmails.add(emailCandidate.toLowerCase());
+
+      batch.set(workerRef, {
+        employeeCode: codeCandidate,
+        fullName: rec.fullName,
+        email: emailCandidate,
+        phone: rec.phone,
+        nationality: rec.nationality,
+        dateOfBirth: rec.dateOfBirth,
+        passportNumber: passportCandidate,
+        passportExpiry: rec.passportExpiry,
+        visaType: rec.visaType,
+        visaNumber: rec.visaNumber,
+        visaStatus: rec.visaStatus,
+        visaIssueDate: rec.visaIssueDate,
+        visaExpiry: rec.visaExpiry,
+        cosNumber: rec.cosNumber,
+        cosId: cosRef.id,
+        jobTitle: rec.jobTitle,
+        socCode: rec.socCode,
+        salaryGbp: rec.salaryGbp,
+        branch: rec.branch,
+        department: rec.department,
+        rightToWorkVerified: true,
+        remindersSent: {},
+        notes: rec.notes,
+        createdBy: actor.uid,
+        createdAt: now,
+        updatedAt: now,
+      });
+      insertedWorkers++;
+      hasWrites = true;
+    }
+
+    if (!existingCosId && (actor.role === "Admin" || actor.role === "Manager")) {
+      batch.set(cosRef, {
+        cosNumber: rec.cosNumber,
+        cosType: rec.cosType,
+        status: rec.cosStatus,
+        workerId: workerRef.id,
+        workerName: rec.fullName,
+        jobTitle: rec.jobTitle,
+        socCode: rec.socCode,
+        salaryGbp: rec.salaryGbp,
+        branch: rec.branch,
+        issueDate: rec.cosIssueDate,
+        expiryDate: rec.cosExpiryDate,
+        workStartDate: rec.visaIssueDate,
+        workEndDate: rec.visaExpiry,
+        assignedBy: actor.name,
+        notes: rec.notes,
+        createdAt: now,
+        updatedAt: now,
+      });
+      insertedCos++;
+      hasWrites = true;
+    }
+  });
+
+  if (hasWrites) {
+    await batch.commit();
+  }
+
+  if (opts?.writeAudit) {
+    await writeAuditLog(actor, {
+      action: "SEED",
+      entityType: "System",
+      entityId: "seed-compliance-core",
+      entityName: "Expansion Worker CoS Dataset",
+      details: `Loaded ${insertedWorkers} workers and ${insertedCos} assigned Expansion Worker CoS records.`,
+    });
+  }
+
+  return { insertedWorkers, insertedCos };
+}
+
+export async function syncAndMigrateComplianceWorkspace(
+  actor: ActorMeta
+): Promise<void> {
+  const now = new Date().toISOString();
+  const [workersSnap, appsSnap] = await Promise.all([
+    getDocs(collection(db, "workers")),
+    getDocs(collection(db, "applications")),
+  ]);
+
+  const ops: Promise<unknown>[] = [];
+
+  workersSnap.docs.forEach((d) => {
+    const w = d.data() as Worker;
+    const nextRoute = normalizeVisaRoute(w.visaType);
+    const nextCode = normalizeBrandPrefix(w.employeeCode, "SP-");
+    if (w.visaType !== nextRoute || w.employeeCode !== nextCode) {
+      ops.push(
+        updateDoc(doc(db, "workers", d.id), {
+          visaType: nextRoute,
+          employeeCode: nextCode || w.employeeCode,
+          updatedBy: actor.uid,
+          updatedByName: actor.name,
+          updatedAt: now,
+        })
+      );
+    }
+  });
+
+  const isPrivileged = actor.role === "Admin" || actor.role === "Manager";
+  appsSnap.docs.forEach((d) => {
+    const a = d.data() as ApplicationRecord;
+    if (!isPrivileged && (a.status === "Approved" || a.status === "Rejected")) {
+      return;
+    }
+    const nextRoute = normalizeVisaRoute(a.visaRoute);
+    const nextRef = normalizeBrandPrefix(a.referenceNumber, "SP-");
+    if (a.visaRoute !== nextRoute || a.referenceNumber !== nextRef) {
+      ops.push(
+        updateDoc(doc(db, "applications", d.id), {
+          visaRoute: nextRoute,
+          referenceNumber: nextRef || a.referenceNumber,
+          updatedAt: now,
+        })
+      );
+    }
+  });
+
+  if (isPrivileged) {
+    const quotaSnap = await getDoc(doc(db, "settings", "quotas"));
+    if (quotaSnap.exists()) {
+      const qRaw = quotaSnap.data() as QuotaSettings;
+      const qClean = sanitizeQuotaSettings(qRaw);
+      if (
+        qClean.definedQuotaTotal !== qRaw.definedQuotaTotal ||
+        qClean.undefinedQuotaTotal !== qRaw.undefinedQuotaTotal
+      ) {
+        ops.push(
+          setDoc(
+            doc(db, "settings", "quotas"),
+            { ...qClean, updatedAt: now },
+            { merge: true }
+          )
+        );
+      }
+    } else {
+      ops.push(setDoc(doc(db, "settings", "quotas"), DEFAULT_QUOTA_SETTINGS));
+    }
+  }
+
+  if (actor.role === "Admin") {
+    const [orgSnap, intSnap] = await Promise.all([
+      getDoc(doc(db, "settings", "organization")),
+      getDoc(doc(db, "settings", "integrations")),
+    ]);
+
+    const orgRaw = orgSnap.exists()
+      ? (orgSnap.data() as OrgSettings & { recordsSyncedV1?: boolean })
+      : undefined;
+
+    if (!orgRaw?.recordsSyncedV1) {
+      await ensureCoreExpansionRecords(actor, { writeAudit: false });
+    }
+
+    const baseOrg = orgRaw
+      ? { ...DEFAULT_ORG_SETTINGS, ...orgRaw }
+      : DEFAULT_ORG_SETTINGS;
+    const cleanOrg = sanitizeOrgSettings(baseOrg);
+    const orgDirty =
+      !orgSnap.exists() ||
+      !orgRaw?.recordsSyncedV1 ||
+      cleanOrg.companyName !== baseOrg.companyName ||
+      cleanOrg.legalEntity !== baseOrg.legalEntity ||
+      cleanOrg.sponsorLicenceNumber !== baseOrg.sponsorLicenceNumber ||
+      cleanOrg.authorisingOfficer !== baseOrg.authorisingOfficer ||
+      cleanOrg.website !== baseOrg.website ||
+      cleanOrg.contactEmail !== baseOrg.contactEmail ||
+      cleanOrg.contactPhone !== baseOrg.contactPhone ||
+      cleanOrg.ukAddress !== baseOrg.ukAddress ||
+      cleanOrg.intlAddress !== baseOrg.intlAddress;
+
+    if (orgDirty) {
+      ops.push(
+        setDoc(
+          doc(db, "settings", "organization"),
+          { ...cleanOrg, recordsSyncedV1: true, updatedAt: now },
+          { merge: true }
+        )
+      );
+    }
+
+    if (intSnap.exists()) {
+      const intRaw = intSnap.data() as IntegrationSettings;
+      const cleanInt = sanitizeIntegrationSettings(intRaw);
+      if (
+        cleanInt.cloudinaryFolder !== intRaw.cloudinaryFolder ||
+        cleanInt.brevoSenderName !== intRaw.brevoSenderName ||
+        cleanInt.brevoSenderEmail !== intRaw.brevoSenderEmail ||
+        cleanInt.brevoComplianceCcEmail !== intRaw.brevoComplianceCcEmail
+      ) {
+        ops.push(
+          setDoc(
+            doc(db, "settings", "integrations"),
+            { ...cleanInt, updatedAt: now },
+            { merge: true }
+          )
+        );
+      }
+    }
+  }
+
+  if (ops.length > 0) {
+    await Promise.allSettled(ops);
+  }
 }
 
 export type { OrgSettings, QuotaSettings, IntegrationSettings };

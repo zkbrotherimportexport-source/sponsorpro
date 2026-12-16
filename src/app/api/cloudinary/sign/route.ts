@@ -18,7 +18,7 @@ export async function POST(req: Request) {
   const folder =
     typeof body?.folder === "string" && body.folder.trim()
       ? body.folder.trim()
-      : "zkbrothers/sponsorpro-documents";
+      : "sponsorpro/documents";
   const timestamp = Math.floor(Date.now() / 1000);
 
   const toSign = `folder=${folder}&timestamp=${timestamp}${apiSecret}`;

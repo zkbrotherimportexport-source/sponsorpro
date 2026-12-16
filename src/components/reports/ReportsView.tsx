@@ -88,7 +88,7 @@ export function ReportsView() {
 
       return {
         title: "Worker Compliance & Visa Expiry Report",
-        subtitle: `Comprehensive snapshot of ZK Brothers sponsored workforce (${rows.length} records)`,
+        subtitle: `Comprehensive snapshot of sponsored workforce (${rows.length} records)`,
         columns: [
           "Code",
           "Worker Name",
@@ -392,7 +392,7 @@ export function ReportsView() {
         summaryCards: reportPayload.summaryCards,
         columns: reportPayload.columns,
         rows: sortedRows,
-        fileName: `zkbrothers-${reportType}-report-${new Date().toISOString().slice(0, 10)}.pdf`,
+        fileName: `sponsorpro-${reportType}-report-${new Date().toISOString().slice(0, 10)}.pdf`,
       });
       await writeAuditLog(actor, {
         action: "EXPORT",
@@ -422,7 +422,7 @@ export function ReportsView() {
       await exportReportToExcel({
         title: reportPayload.title,
         generatedBy: `${actor.name} (${actor.role})`,
-        fileName: `zkbrothers-${reportType}-report-${new Date().toISOString().slice(0, 10)}.xlsx`,
+        fileName: `sponsorpro-${reportType}-report-${new Date().toISOString().slice(0, 10)}.xlsx`,
         sheets: [
           {
             sheetName: reportType.toUpperCase(),
@@ -468,7 +468,7 @@ export function ReportsView() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `zkbrothers-${reportType}-report-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `sponsorpro-${reportType}-report-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     await writeAuditLog(actor, {

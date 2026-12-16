@@ -844,7 +844,7 @@ export function CosView() {
         onClose={() => setQuotaModalOpen(false)}
         size="md"
         title="Configure Annual CoS Quotas"
-        subtitle="Update ZK Brothers' annual UKVI Defined & Undefined sponsorship caps"
+        subtitle="Update annual UKVI Defined & Undefined sponsorship caps"
       >
         <form onSubmit={handleSaveQuota} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

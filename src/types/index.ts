@@ -20,7 +20,6 @@ export type VisaStatus =
   | "Suspended";
 
 export type VisaType =
-  | "Skilled Worker"
   | "Global Business Mobility"
   | "Seasonal Worker"
   | "Scale-up Worker"

@@ -2,7 +2,7 @@
 
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
-import { ZK_BRAND } from "@/lib/constants";
+import { PORTAL_BRAND } from "@/lib/constants";
 
 export interface PdfReportParams {
   title: string;
@@ -16,7 +16,7 @@ export interface PdfReportParams {
 
 async function loadLogoDataUrl(): Promise<string | null> {
   try {
-    const res = await fetch(ZK_BRAND.logoPath);
+    const res = await fetch(PORTAL_BRAND.logoPath);
     if (!res.ok) return null;
     const blob = await res.blob();
     return await new Promise<string>((resolve) => {
@@ -51,7 +51,7 @@ export async function exportReportToPdf(params: PdfReportParams): Promise<void> 
   doc.setTextColor(255, 255, 255);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(17);
-  doc.text(`${ZK_BRAND.companyName} · ${ZK_BRAND.appName}`, textStartX, 34);
+  doc.text(`${PORTAL_BRAND.appName} · ${PORTAL_BRAND.tagline}`, textStartX, 34);
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(10);
@@ -66,7 +66,7 @@ export async function exportReportToPdf(params: PdfReportParams): Promise<void> 
     34,
     { align: "right" }
   );
-  doc.text(`${ZK_BRAND.legalEntity}  ·  ${ZK_BRAND.website}`, pageWidth - 28, 52, {
+  doc.text(`${PORTAL_BRAND.legalEntity}`, pageWidth - 28, 52, {
     align: "right",
   });
 
@@ -124,7 +124,7 @@ export async function exportReportToPdf(params: PdfReportParams): Promise<void> 
       doc.setFontSize(8);
       doc.setTextColor(100, 116, 139);
       doc.text(
-        `${ZK_BRAND.legalEntity} · Confidential UKVI Sponsor Compliance Report`,
+        `${PORTAL_BRAND.appName} · Confidential UKVI Sponsor Compliance Report`,
         28,
         pageHeight - 18
       );

@@ -22,9 +22,9 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   applicationName: "SponsorPro",
-  title: "SponsorPro · ZK Brothers Visa & Worker Management System",
+  title: "SponsorPro · Sponsorship Management System",
   description:
-    "Enterprise Visa, CoS Allocation, Document Vault, Compliance & Automated Expiry Alert Platform for ZK Brothers (https://zkbrothers.uk).",
+    "Enterprise Visa, CoS Allocation, Document Vault, Compliance & Automated Expiry Alert Management Platform.",
   appleWebApp: {
     capable: true,
     title: "SponsorPro",

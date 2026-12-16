@@ -5,11 +5,11 @@ export async function GET() {
   const brevo = getBrevoConfig();
   return NextResponse.json({
     ok: true,
-    service: "SponsorPro - ZK Brothers",
+    service: "SponsorPro · Sponsorship Management System",
     firebaseProjectId:
       process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "sponsorpro-eba73",
     brevoConfigured: brevo.configured,
-    brevoSenderEmail: brevo.senderEmail,
+    brevoSenderConfigured: Boolean(brevo.senderEmail),
     cloudinaryEnvConfigured: Boolean(
       process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME &&
         (process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET ||

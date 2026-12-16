@@ -80,7 +80,7 @@ export function ApplicationsView() {
   // Create form state
   const [refNum, setRefNum] = useState("");
   const [workerId, setWorkerId] = useState("");
-  const [visaRoute, setVisaRoute] = useState<VisaType>("Skilled Worker");
+  const [visaRoute, setVisaRoute] = useState<VisaType>("Global Business Mobility");
   const [appType, setAppType] =
     useState<ApplicationRecord["applicationType"]>("Visa Extension");
   const [cosNumber, setCosNumber] = useState("");
@@ -106,16 +106,21 @@ export function ApplicationsView() {
 
   const openCreateModal = (preselectedWorkerId = "") => {
     setFormErr(null);
-    setRefNum(`APP-ZKB-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`);
+    setRefNum(`APP-SP-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`);
     const targetWorker =
       workers.find((w) => w.id === preselectedWorkerId) || workers[0];
     setWorkerId(targetWorker?.id || "");
-    setVisaRoute(targetWorker?.visaType || "Skilled Worker");
+    const route = targetWorker?.visaType;
+    setVisaRoute(
+      !route || route === ("Skilled Worker" as unknown)
+        ? "Global Business Mobility"
+        : route
+    );
     setCosNumber(targetWorker?.cosNumber || "");
     setAppType("Visa Extension");
     setPriority("Standard");
     setTargetDate(new Date(Date.now() + 21 * 86400000).toISOString().slice(0, 10));
-    setAssignedOfficer(actor?.name || "Zahoor Khan");
+    setAssignedOfficer(actor?.name || "Compliance Officer");
     setReviewNotes("");
     setCreateOpen(true);
   };
@@ -266,7 +271,7 @@ export function ApplicationsView() {
       if (notifyWorker && reviewApp.workerEmail && permissions.canDispatchAlerts) {
         const token = await getIdToken();
         const subject = `[SponsorPro Update] Application ${reviewApp.referenceNumber} is now ${nextStage}`;
-        const msg = `Your ${reviewApp.applicationType} (${reviewApp.visaRoute}) application ${reviewApp.referenceNumber} has moved to status: ${nextStage}.\n\nOfficer Note: ${decisionNote || "Reviewed by ZK Brothers Compliance Team."}`;
+        const msg = `Your ${reviewApp.applicationType} (${reviewApp.visaRoute}) application ${reviewApp.referenceNumber} has moved to status: ${nextStage}.\n\nOfficer Note: ${decisionNote || "Reviewed by Compliance Team."}`;
         const res = await fetch("/api/brevo/send", {
           method: "POST",
           headers: {

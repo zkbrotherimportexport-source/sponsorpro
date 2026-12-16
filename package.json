@@ -2,7 +2,7 @@
   "name": "sponsorpro",
   "version": "1.0.0",
   "private": true,
-  "description": "SponsorPro — ZK Brothers Visa, CoS & Workforce Compliance Management System",
+  "description": "SponsorPro — Visa, CoS & Workforce Compliance Management System",
   "scripts": {
     "dev": "next dev",
     "build": "next build",

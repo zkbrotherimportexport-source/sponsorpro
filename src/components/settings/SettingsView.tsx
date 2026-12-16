@@ -22,7 +22,7 @@ import {
   saveSettingsDoc,
   updateTeamUserRole,
 } from "@/lib/firebase/firestore-service";
-import { seedZkBrothersData } from "@/lib/firebase/seed";
+import { seedComplianceData } from "@/lib/firebase/seed";
 import { formatDateTime, getFriendlyErrorMessage } from "@/lib/utils";
 import type {
   IntegrationSettings,
@@ -182,8 +182,8 @@ export function SettingsView() {
     if (!permissions.canSeedDemo) return;
     setSeeding(true);
     try {
-      await seedZkBrothersData(actor);
-      pushToast("success", "Sample ZK Brothers records populated.");
+      await seedComplianceData(actor);
+      pushToast("success", "Sponsored CoS and worker records populated.");
     } catch (err) {
       pushToast("error", getFriendlyErrorMessage(err, "Seed failed."));
     } finally {
@@ -260,7 +260,7 @@ export function SettingsView() {
           System Settings, RBAC &amp; Audit Logs
         </h1>
         <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">
-          Configure ZK Brothers business profile, role-based permissions, document
+          Configure sponsor licence profile, role-based permissions, document
           storage, automated alerts, and review immutable audit logs.
         </p>
 
@@ -319,15 +319,6 @@ export function SettingsView() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Business Website</label>
-              <input
-                disabled={!permissions.canManageSettings}
-                value={orgForm.website}
-                onChange={(e) => setOrgForm({ ...orgForm, website: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
-              />
-            </div>
-            <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">UKVI Sponsor Licence #</label>
               <input
                 disabled={!permissions.canManageSettings}
@@ -346,43 +337,6 @@ export function SettingsView() {
                 onChange={(e) =>
                   setOrgForm({ ...orgForm, authorisingOfficer: e.target.value })
                 }
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Compliance Contact Email</label>
-              <input
-                type="email"
-                disabled={!permissions.canManageSettings}
-                value={orgForm.contactEmail}
-                onChange={(e) => setOrgForm({ ...orgForm, contactEmail: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Phone / WhatsApp</label>
-              <input
-                disabled={!permissions.canManageSettings}
-                value={orgForm.contactPhone}
-                onChange={(e) => setOrgForm({ ...orgForm, contactPhone: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-700">UK Registered Office</label>
-              <input
-                disabled={!permissions.canManageSettings}
-                value={orgForm.ukAddress}
-                onChange={(e) => setOrgForm({ ...orgForm, ukAddress: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-700">International Operations Office</label>
-              <input
-                disabled={!permissions.canManageSettings}
-                value={orgForm.intlAddress}
-                onChange={(e) => setOrgForm({ ...orgForm, intlAddress: e.target.value })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
               />
             </div>
@@ -679,7 +633,7 @@ export function SettingsView() {
                     className="inline-flex items-center gap-1.5 rounded-xl border border-[#d4af37] bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
-                    {seeding ? "Loading..." : "Seed ZK Brothers Sample Data"}
+                    {seeding ? "Loading..." : "Load CoS & Worker Records"}
                   </button>
                 )}
               </div>
@@ -709,7 +663,7 @@ export function SettingsView() {
                     onChange={(e) =>
                       setIntForm({ ...intForm, cloudinaryCloudName: e.target.value })
                     }
-                    placeholder="e.g. zkbrothers-docs"
+                    placeholder="e.g. sponsorpro-docs"
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
                   />
                 </div>

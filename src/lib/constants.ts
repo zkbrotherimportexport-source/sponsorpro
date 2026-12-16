@@ -8,48 +8,53 @@ import type {
   DocumentType,
 } from "@/types";
 
-export const ZK_BRAND = {
+export const PORTAL_BRAND = {
   appName: "SponsorPro",
-  tagline: "Visa, CoS & Workforce Compliance Suite",
-  companyName: "ZK Brothers",
-  legalEntity: "ZK Brothers Import Export Ltd",
-  website: "https://zkbrothers.uk",
-  founder: "Zahoor Khan",
-  email: "zkbrotherimportexport@gmail.com",
-  phone: "+92 320 9813997",
-  ukAddress: "Highlands House, 165–177 The Broadway, Wimbledon, London, SW19 1NE, United Kingdom",
-  intlAddress: "UG-466, Deans Trade Center, Peshawar Cantt, Pakistan",
+  tagline: "Sponsorship Management System",
+  companyName: "SponsorPro",
+  legalEntity: "Sponsorship Management System",
+  email: "",
   logoPath: "/images/zk-logo.png",
 };
 
 export const DEFAULT_ORG_SETTINGS: OrgSettings = {
-  companyName: ZK_BRAND.companyName,
-  legalEntity: ZK_BRAND.legalEntity,
-  website: ZK_BRAND.website,
-  sponsorLicenceNumber: "ZK-UKVI-948201",
-  authorisingOfficer: ZK_BRAND.founder,
-  contactEmail: ZK_BRAND.email,
-  contactPhone: ZK_BRAND.phone,
-  ukAddress: ZK_BRAND.ukAddress,
-  intlAddress: ZK_BRAND.intlAddress,
+  companyName: PORTAL_BRAND.companyName,
+  legalEntity: PORTAL_BRAND.legalEntity,
+  website: "",
+  sponsorLicenceNumber: "275F2XVB8",
+  authorisingOfficer: "Authorising Officer",
+  contactEmail: "",
+  contactPhone: "",
+  ukAddress: "",
+  intlAddress: "",
   updatedAt: new Date().toISOString(),
 };
 
 export const DEFAULT_QUOTA_SETTINGS: QuotaSettings = {
-  definedQuotaTotal: 25,
-  undefinedQuotaTotal: 15,
+  definedQuotaTotal: 10,
+  undefinedQuotaTotal: 10,
   allocationYear: "2026/2027",
   licenceExpiryDate: "2028-09-30",
   updatedAt: new Date().toISOString(),
 };
 
+export function getTotalQuotaCap(quota: QuotaSettings): number {
+  if (
+    quota.definedQuotaTotal > 0 &&
+    quota.definedQuotaTotal === quota.undefinedQuotaTotal
+  ) {
+    return quota.definedQuotaTotal;
+  }
+  return quota.definedQuotaTotal + quota.undefinedQuotaTotal;
+}
+
 export const DEFAULT_INTEGRATION_SETTINGS: IntegrationSettings = {
   cloudinaryCloudName: process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || "",
   cloudinaryUploadPreset: process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET || "",
-  cloudinaryFolder: "zkbrothers/sponsorpro-documents",
-  brevoSenderName: "ZK Brothers SponsorPro",
-  brevoSenderEmail: ZK_BRAND.email,
-  brevoComplianceCcEmail: ZK_BRAND.email,
+  cloudinaryFolder: "sponsorpro/documents",
+  brevoSenderName: "SponsorPro",
+  brevoSenderEmail: "",
+  brevoComplianceCcEmail: "",
   autoThresholds: {
     days90: true,
     days60: true,
@@ -60,7 +65,6 @@ export const DEFAULT_INTEGRATION_SETTINGS: IntegrationSettings = {
 };
 
 export const VISA_TYPES: VisaType[] = [
-  "Skilled Worker",
   "Global Business Mobility",
   "Seasonal Worker",
   "Scale-up Worker",
@@ -117,6 +121,161 @@ export const SOC_CODES = [
 ];
 
 export const EXPIRY_THRESHOLDS = [90, 60, 30, 7] as const;
+
+export const CORE_EXPANSION_RECORDS = [
+  {
+    employeeCode: "SP-UK-101",
+    fullName: "Ijaz Ahmed",
+    email: "ijaz.ahmed@company-staff.uk",
+    phone: "+44 7700 900101",
+    nationality: "Pakistan",
+    dateOfBirth: "1988-05-14",
+    passportNumber: "PK5572962",
+    passportExpiry: "2030-05-14",
+    visaType: "Global Business Mobility" as const,
+    visaNumber: "UKVI-GBM-5572D962",
+    visaStatus: "Active" as const,
+    visaIssueDate: "2026-11-07",
+    visaExpiry: "2028-11-06",
+    cosNumber: "C5572D962",
+    cosType: "Undefined" as const,
+    cosStatus: "Assigned" as const,
+    cosIssueDate: "2026-11-07",
+    cosExpiryDate: "2027-02-05",
+    jobTitle: "Senior Manager",
+    socCode: "1133",
+    salaryGbp: 48500,
+    branch: "London HQ (Wimbledon)",
+    department: "Import & Export Operations",
+    notes: "Expansion Worker (Global Business Mobility) · Assigned On 07 November 2026.",
+  },
+  {
+    employeeCode: "SP-UK-102",
+    fullName: "Zahoor Khan",
+    email: "zahoor.khan@company-staff.uk",
+    phone: "+44 7700 900102",
+    nationality: "Pakistan",
+    dateOfBirth: "1985-03-10",
+    passportNumber: "PK5591284",
+    passportExpiry: "2031-03-10",
+    visaType: "Global Business Mobility" as const,
+    visaNumber: "UKVI-GBM-5591A284",
+    visaStatus: "Active" as const,
+    visaIssueDate: "2026-11-30",
+    visaExpiry: "2028-11-29",
+    cosNumber: "C5591A284",
+    cosType: "Undefined" as const,
+    cosStatus: "Assigned" as const,
+    cosIssueDate: "2026-11-30",
+    cosExpiryDate: "2027-02-28",
+    jobTitle: "Director",
+    socCode: "1133",
+    salaryGbp: 56000,
+    branch: "London HQ (Wimbledon)",
+    department: "Import & Export Operations",
+    notes: "Expansion Worker (Global Business Mobility) · Assigned On 30 November 2026.",
+  },
+  {
+    employeeCode: "SP-UK-103",
+    fullName: "Muhammad Zul Kashif",
+    email: "zul.kashif@company-staff.uk",
+    phone: "+44 7700 900103",
+    nationality: "Pakistan",
+    dateOfBirth: "1989-08-22",
+    passportNumber: "PK5602395",
+    passportExpiry: "2030-08-22",
+    visaType: "Global Business Mobility" as const,
+    visaNumber: "UKVI-GBM-5602B395",
+    visaStatus: "Active" as const,
+    visaIssueDate: "2026-11-30",
+    visaExpiry: "2028-11-29",
+    cosNumber: "C5602B395",
+    cosType: "Undefined" as const,
+    cosStatus: "Assigned" as const,
+    cosIssueDate: "2026-11-30",
+    cosExpiryDate: "2027-02-28",
+    jobTitle: "Senior Manager",
+    socCode: "1161",
+    salaryGbp: 48500,
+    branch: "London City Office",
+    department: "Import & Export Operations",
+    notes: "Expansion Worker (Global Business Mobility) · Assigned On 30 November 2026.",
+  },
+];
+
+export function normalizeVisaRoute(route?: string): VisaType {
+  if (!route || route === "Skilled Worker") {
+    return "Global Business Mobility";
+  }
+  return (VISA_TYPES.includes(route as VisaType)
+    ? route
+    : "Global Business Mobility") as VisaType;
+}
+
+export function normalizeBrandPrefix(code?: string, prefix = "SP-"): string {
+  if (!code) return "";
+  if (code.startsWith("ZKB-")) return `${prefix}${code.slice(4)}`;
+  if (code.startsWith("APP-ZKB-")) return `APP-${prefix}${code.slice(8)}`;
+  return code;
+}
+
+export function sanitizeOrgSettings(raw: OrgSettings): OrgSettings {
+  const hasZkName = (v?: string) =>
+    Boolean(v && /\bzk\b|zk\s*brother/i.test(v));
+  const legacySite = (raw.website || "").toLowerCase().includes("zkbrothers");
+  const legacyMail =
+    (raw.contactEmail || "").toLowerCase() === "zkbrotherimportexport@gmail.com";
+  const legacyPhone = (raw.contactPhone || "").trim() === "+92 320 9813997";
+  const legacyLicence =
+    !raw.sponsorLicenceNumber || raw.sponsorLicenceNumber === "ZK-UKVI-948201";
+
+  return {
+    ...raw,
+    companyName: hasZkName(raw.companyName) ? PORTAL_BRAND.companyName : raw.companyName,
+    legalEntity: hasZkName(raw.legalEntity) ? PORTAL_BRAND.legalEntity : raw.legalEntity,
+    website: legacySite ? "" : raw.website,
+    sponsorLicenceNumber: legacyLicence ? "275F2XVB8" : raw.sponsorLicenceNumber,
+    authorisingOfficer:
+      !raw.authorisingOfficer || raw.authorisingOfficer === "Zahoor Khan"
+        ? "Authorising Officer"
+        : raw.authorisingOfficer,
+    contactEmail: legacyMail ? "" : raw.contactEmail,
+    contactPhone: legacyPhone ? "" : raw.contactPhone,
+    ukAddress: (raw.ukAddress || "").includes("Highlands House") ? "" : raw.ukAddress,
+    intlAddress: (raw.intlAddress || "").includes("Deans Trade Center")
+      ? ""
+      : raw.intlAddress,
+  };
+}
+
+export function sanitizeQuotaSettings(raw: QuotaSettings): QuotaSettings {
+  if (raw.definedQuotaTotal === 25 && raw.undefinedQuotaTotal === 15) {
+    return {
+      ...raw,
+      definedQuotaTotal: 10,
+      undefinedQuotaTotal: 10,
+    };
+  }
+  return raw;
+}
+
+export function sanitizeIntegrationSettings(
+  raw: IntegrationSettings
+): IntegrationSettings {
+  const legacyFolder = (raw.cloudinaryFolder || "").includes("zkbrothers");
+  const legacySender = (raw.brevoSenderName || "").toLowerCase().includes("zk");
+  const legacyEmail =
+    (raw.brevoSenderEmail || "").toLowerCase() === "zkbrotherimportexport@gmail.com";
+  const legacyCc =
+    (raw.brevoComplianceCcEmail || "").toLowerCase() === "zkbrotherimportexport@gmail.com";
+  return {
+    ...raw,
+    cloudinaryFolder: legacyFolder ? "sponsorpro/documents" : raw.cloudinaryFolder,
+    brevoSenderName: legacySender ? "SponsorPro" : raw.brevoSenderName,
+    brevoSenderEmail: legacyEmail ? "" : raw.brevoSenderEmail,
+    brevoComplianceCcEmail: legacyCc ? "" : raw.brevoComplianceCcEmail,
+  };
+}
 
 export interface RolePermissions {
   canViewAll: boolean;

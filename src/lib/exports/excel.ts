@@ -1,7 +1,7 @@
 "use client";
 
 import ExcelJS from "exceljs";
-import { ZK_BRAND } from "@/lib/constants";
+import { PORTAL_BRAND } from "@/lib/constants";
 
 export interface ExcelSheetInput {
   sheetName: string;
@@ -16,7 +16,7 @@ export async function exportReportToExcel(params: {
   sheets: ExcelSheetInput[];
 }): Promise<void> {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = `${ZK_BRAND.companyName} SponsorPro`;
+  workbook.creator = PORTAL_BRAND.appName;
   workbook.created = new Date();
 
   for (const sheetInput of params.sheets) {
@@ -29,7 +29,7 @@ export async function exportReportToExcel(params: {
     const colCount = Math.max(sheetInput.columns.length, 1);
     sheet.mergeCells(1, 1, 1, colCount);
     const titleCell = sheet.getCell(1, 1);
-    titleCell.value = `${ZK_BRAND.companyName} (${ZK_BRAND.legalEntity}) — ${params.title}`;
+    titleCell.value = `${PORTAL_BRAND.appName} (${PORTAL_BRAND.legalEntity}) — ${params.title}`;
     titleCell.font = { bold: true, size: 13, color: { argb: "FFFFFFFF" } };
     titleCell.fill = {
       type: "pattern",
@@ -41,7 +41,7 @@ export async function exportReportToExcel(params: {
 
     sheet.mergeCells(2, 1, 2, colCount);
     const metaCell = sheet.getCell(2, 1);
-    metaCell.value = `Generated: ${new Date().toLocaleString("en-GB")}  |  Officer: ${params.generatedBy}  |  Website: ${ZK_BRAND.website}`;
+    metaCell.value = `Generated: ${new Date().toLocaleString("en-GB")}  |  Officer: ${params.generatedBy}`;
     metaCell.font = { italic: true, size: 9, color: { argb: "FF475569" } };
     metaCell.fill = {
       type: "pattern",

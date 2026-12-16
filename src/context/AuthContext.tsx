@@ -64,7 +64,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           userDoc = await createOrBootstrapUserProfile({
             uid: user.uid,
             email: user.email || "",
-            fullName: user.displayName || user.email?.split("@")[0] || "ZK User",
+            fullName: user.displayName || user.email?.split("@")[0] || "SponsorPro User",
           });
         }
         setProfile(userDoc);

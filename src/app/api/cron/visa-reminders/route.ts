@@ -6,7 +6,7 @@ import {
   sendBrevoEmail,
 } from "@/lib/brevo/server";
 import { getDaysUntilExpiry, getReminderMilestone } from "@/lib/utils";
-import { ZK_BRAND } from "@/lib/constants";
+import { PORTAL_BRAND } from "@/lib/constants";
 
 async function getGoogleAccessToken(serviceAccountJson: string): Promise<{
   token: string;
@@ -109,7 +109,7 @@ export async function GET(req: Request) {
       const email = String(fromFirestoreValue(f.email) || "");
       const visaExpiry = String(fromFirestoreValue(f.visaExpiry) || "");
       const employeeCode = String(fromFirestoreValue(f.employeeCode) || "");
-      const visaType = String(fromFirestoreValue(f.visaType) || "Skilled Worker");
+      const visaType = String(fromFirestoreValue(f.visaType) || "Global Business Mobility");
       const visaNumber = String(fromFirestoreValue(f.visaNumber) || "");
       const cosNumber = String(fromFirestoreValue(f.cosNumber) || "");
       const branch = String(fromFirestoreValue(f.branch) || "");
@@ -135,7 +135,7 @@ export async function GET(req: Request) {
       const sent = await sendBrevoEmail({
         toEmail: email,
         toName: fullName,
-        ccEmail: ZK_BRAND.email,
+        ccEmail: PORTAL_BRAND.email || undefined,
         subject,
         htmlContent: buildExpiryAlertHtml({
           workerName: fullName,

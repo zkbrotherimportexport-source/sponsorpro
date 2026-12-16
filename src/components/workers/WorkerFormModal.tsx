@@ -37,7 +37,7 @@ export function WorkerFormModal({
   const [dateOfBirth, setDateOfBirth] = useState("");
   const [passportNumber, setPassportNumber] = useState("");
   const [passportExpiry, setPassportExpiry] = useState("");
-  const [visaType, setVisaType] = useState<VisaType>("Skilled Worker");
+  const [visaType, setVisaType] = useState<VisaType>("Global Business Mobility");
   const [visaNumber, setVisaNumber] = useState("");
   const [visaStatus, setVisaStatus] = useState<VisaStatus>("Active");
   const [visaIssueDate, setVisaIssueDate] = useState("");
@@ -73,7 +73,11 @@ export function WorkerFormModal({
       setDateOfBirth(editingWorker.dateOfBirth);
       setPassportNumber(editingWorker.passportNumber);
       setPassportExpiry(editingWorker.passportExpiry);
-      setVisaType(editingWorker.visaType);
+      setVisaType(
+        editingWorker.visaType === ("Skilled Worker" as unknown)
+          ? "Global Business Mobility"
+          : editingWorker.visaType
+      );
       setVisaNumber(editingWorker.visaNumber);
       setVisaStatus(
         editingWorker.visaStatus === "Pending Renewal" ||
@@ -93,7 +97,7 @@ export function WorkerFormModal({
       setNotes(editingWorker.notes || "");
     } else {
       const codeNum = Math.floor(110 + Math.random() * 880);
-      setEmployeeCode(`ZKB-UK-${codeNum}`);
+      setEmployeeCode(`SP-UK-${codeNum}`);
       setFullName("");
       setEmail("");
       setPhone("");
@@ -101,7 +105,7 @@ export function WorkerFormModal({
       setDateOfBirth("1992-01-01");
       setPassportNumber("");
       setPassportExpiry("");
-      setVisaType("Skilled Worker");
+      setVisaType("Global Business Mobility");
       setVisaNumber("");
       setVisaStatus("Active");
       setVisaIssueDate(new Date().toISOString().slice(0, 10));
@@ -208,7 +212,7 @@ export function WorkerFormModal({
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="worker@zkbrothers.uk"
+              placeholder="worker@example.com"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#1a365d] focus:outline-none"
             />
           </div>

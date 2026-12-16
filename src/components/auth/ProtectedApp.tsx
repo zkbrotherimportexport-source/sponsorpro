@@ -4,7 +4,7 @@ import { ShieldOff, LogOut } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { AuthScreen } from "./AuthScreen";
 import { AppShell } from "@/components/layout/AppShell";
-import { ZK_BRAND } from "@/lib/constants";
+import { PORTAL_BRAND } from "@/lib/constants";
 
 export function ProtectedApp({ children }: { children: React.ReactNode }) {
   const { firebaseUser, profile, loading, logout } = useAuth();
@@ -14,14 +14,14 @@ export function ProtectedApp({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#f4f7fb] p-6">
         <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-slate-200 bg-white p-2 shadow-sm">
           <img
-            src={ZK_BRAND.logoPath}
-            alt="ZK Brothers"
+            src={PORTAL_BRAND.logoPath}
+            alt={PORTAL_BRAND.appName}
             className="h-full w-full object-contain"
           />
         </div>
         <div className="mt-4 flex items-center gap-2 text-sm font-medium text-slate-600">
           <span className="h-2 w-2 animate-ping rounded-full bg-[#1a365d]" />
-          Loading ZK Brothers SponsorPro...
+          Loading SponsorPro...
         </div>
       </div>
     );
@@ -43,8 +43,7 @@ export function ProtectedApp({ children }: { children: React.ReactNode }) {
           </h1>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
             Your SponsorPro account ({profile.email}) is currently deactivated by an
-            administrator. Please contact ZK Brothers Compliance ({ZK_BRAND.email}) to
-            restore access.
+            administrator. Contact your System Administrator to restore access.
           </p>
           <button
             type="button"

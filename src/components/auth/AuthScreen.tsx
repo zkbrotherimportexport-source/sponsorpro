@@ -2,18 +2,17 @@
 
 import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
-import { ZK_BRAND } from "@/lib/constants";
+import { PORTAL_BRAND } from "@/lib/constants";
 
 function resolveSignInCandidates(raw: string): string[] {
   const trimmed = raw.trim();
   if (!trimmed) return [];
-  if (!trimmed.includes("@")) {
-    return [`${trimmed.toLowerCase()}@zkbrothers.uk`, `${trimmed.toLowerCase()}@zkbrothers.com`];
-  }
-  const [, domain = ""] = trimmed.split("@");
-  if (!domain.includes(".")) {
-    const lower = trimmed.toLowerCase();
-    return [`${lower}.uk`, `${lower}.com`];
+  if (trimmed.includes("@")) {
+    const [, domain = ""] = trimmed.split("@");
+    if (!domain.includes(".")) {
+      const lower = trimmed.toLowerCase();
+      return [`${lower}.uk`, `${lower}.com`];
+    }
   }
   return [trimmed];
 }
@@ -175,13 +174,13 @@ export function AuthScreen() {
         <div className="mx-auto flex max-w-6xl items-center px-2.5 py-2 sm:px-6 sm:py-2.5">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <img
-              src={ZK_BRAND.logoPath}
-              alt="ZK Brothers"
+              src={PORTAL_BRAND.logoPath}
+              alt={PORTAL_BRAND.appName}
               className="h-9 w-9 shrink-0 object-contain sm:h-12 sm:w-12"
             />
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold leading-tight tracking-tight text-slate-900 sm:text-xl">
-                UK Brothers &middot; Sponsorship
+                {PORTAL_BRAND.appName} &middot; {PORTAL_BRAND.tagline}
               </div>
             </div>
           </div>
@@ -235,7 +234,7 @@ export function AuthScreen() {
               label: "Home",
               onClick: () =>
                 setInfoNotice(
-                  `${ZK_BRAND.legalEntity} (${ZK_BRAND.website}) — Visa, CoS Allocation & Workforce Compliance Suite.`
+                  `${PORTAL_BRAND.appName} — ${PORTAL_BRAND.tagline} for Visa, CoS Allocation & Workforce Compliance.`
                 ),
             },
             {
@@ -249,7 +248,7 @@ export function AuthScreen() {
               label: "Contact",
               onClick: () =>
                 setInfoNotice(
-                  `Contact ZK Brothers Support: ${ZK_BRAND.email} · ${ZK_BRAND.phone}`
+                  "Contact your SponsorPro System Administrator for account access or permissions support."
                 ),
             },
           ].map((item) => (
@@ -272,7 +271,7 @@ export function AuthScreen() {
           </h1>
 
           <p>
-            You must hold an authorised ZK Brothers compliance account to log into
+            You must hold an authorised compliance account to log into
             Sponsorship.
           </p>
 
@@ -283,7 +282,7 @@ export function AuthScreen() {
               type="button"
               onClick={() =>
                 setInfoNotice(
-                  `Accounts are provisioned through the administrator application process (${ZK_BRAND.email}).`
+                  "Accounts are provisioned by your System Administrator through the portal user management workflow."
                 )
               }
               className="text-[#12325f] underline hover:text-[#0d2446]"
@@ -431,15 +430,18 @@ export function AuthScreen() {
                 </button>
               </li>
               <li>
-                <a
-                  href={ZK_BRAND.website}
-                  target="_blank"
-                  rel="noreferrer"
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInfoNotice(
+                      "Information for Sponsors: manage Global Business Mobility CoS quotas, licence compliance, and worker visas in one dashboard."
+                    )
+                  }
                   className="flex w-full items-start gap-1 px-1.5 py-1.5 text-left hover:bg-[#e3eff9] sm:gap-1.5 sm:px-3 sm:py-2"
                 >
                   <span className="shrink-0 text-[#3b6ca8]">&gt;</span>
-                  <span className="min-w-0 break-words">Information for ZK Brothers Sponsors</span>
-                </a>
+                  <span className="min-w-0 break-words">Information for Sponsors</span>
+                </button>
               </li>
               <li>
                 <button
@@ -460,7 +462,7 @@ export function AuthScreen() {
                   type="button"
                   onClick={() =>
                     setInfoNotice(
-                      `Account & password reset support: contact ${ZK_BRAND.email} or ${ZK_BRAND.phone}.`
+                      "Account & password reset support: contact your portal System Administrator."
                     )
                   }
                   className="flex w-full items-start gap-1 px-1.5 py-1.5 text-left hover:bg-[#e3eff9] sm:gap-1.5 sm:px-3 sm:py-2"

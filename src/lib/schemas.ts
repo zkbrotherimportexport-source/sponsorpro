@@ -10,7 +10,6 @@ export const workerSchema = z.object({
   passportNumber: z.string().trim().min(4, "Passport number is required"),
   passportExpiry: z.string().min(4, "Passport expiry date is required"),
   visaType: z.enum([
-    "Skilled Worker",
     "Global Business Mobility",
     "Seasonal Worker",
     "Scale-up Worker",
@@ -68,7 +67,6 @@ export const applicationSchema = z.object({
   workerName: z.string().min(1),
   workerEmail: z.string().email(),
   visaRoute: z.enum([
-    "Skilled Worker",
     "Global Business Mobility",
     "Seasonal Worker",
     "Scale-up Worker",
@@ -111,13 +109,13 @@ export const manualAlertSchema = z.object({
 export const orgSettingsSchema = z.object({
   companyName: z.string().trim().min(2),
   legalEntity: z.string().trim().min(2),
-  website: z.string().trim().url("Enter valid website URL"),
+  website: z.string().trim().optional().default(""),
   sponsorLicenceNumber: z.string().trim().min(3),
-  authorisingOfficer: z.string().trim().min(2),
-  contactEmail: z.string().trim().email(),
-  contactPhone: z.string().trim().min(6),
-  ukAddress: z.string().trim().min(5),
-  intlAddress: z.string().trim().min(5),
+  authorisingOfficer: z.string().trim().optional().default(""),
+  contactEmail: z.string().trim().email("Enter valid email").optional().or(z.literal("")).default(""),
+  contactPhone: z.string().trim().optional().default(""),
+  ukAddress: z.string().trim().optional().default(""),
+  intlAddress: z.string().trim().optional().default(""),
 });
 
 export const quotaSettingsSchema = z.object({

@@ -12,7 +12,7 @@ const reminderItemSchema = z.object({
   workerName: z.string().min(1),
   employeeCode: z.string().default(""),
   email: z.string().email(),
-  visaType: z.string().default("Skilled Worker"),
+  visaType: z.string().default("Global Business Mobility"),
   visaNumber: z.string().default(""),
   cosNumber: z.string().default(""),
   visaExpiry: z.string().min(4),

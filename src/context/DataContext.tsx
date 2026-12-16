@@ -1,15 +1,21 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useAuth } from "./AuthContext";
 import {
   subscribeCollection,
   subscribeSettingsDoc,
+  syncAndMigrateComplianceWorkspace,
 } from "@/lib/firebase/firestore-service";
 import {
   DEFAULT_INTEGRATION_SETTINGS,
   DEFAULT_ORG_SETTINGS,
   DEFAULT_QUOTA_SETTINGS,
+  normalizeBrandPrefix,
+  normalizeVisaRoute,
+  sanitizeIntegrationSettings,
+  sanitizeOrgSettings,
+  sanitizeQuotaSettings,
 } from "@/lib/constants";
 import type {
   AlertRecord,
@@ -62,6 +68,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [globalSearch, setGlobalSearch] = useState("");
   const [retryCounter, setRetryCounter] = useState(0);
+  const migratedUidRef = useRef<string | null>(null);
 
   const retrySync = useCallback(() => {
     setSyncError(null);
@@ -78,11 +85,24 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setAuditLogs([]);
       setTeamUsers([]);
       setSyncing(false);
+      migratedUidRef.current = null;
       return;
     }
 
     setSyncing(true);
     setSyncError(null);
+
+    if (migratedUidRef.current !== profile.uid) {
+      migratedUidRef.current = profile.uid;
+      void syncAndMigrateComplianceWorkspace({
+        uid: profile.uid,
+        name: profile.fullName,
+        email: profile.email,
+        role: profile.role,
+      }).catch(() => {
+        // Non-fatal: runtime snapshot normalization still protects UI views
+      });
+    }
 
     const handleErr = (err: Error) => {
       if (err.message.toLowerCase().includes("insufficient permissions")) {
@@ -100,7 +120,13 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         "workers",
         "updatedAt",
         (rows) => {
-          setWorkers(rows);
+          setWorkers(
+            rows.map((w) => ({
+              ...w,
+              employeeCode: normalizeBrandPrefix(w.employeeCode, "SP-"),
+              visaType: normalizeVisaRoute(w.visaType),
+            }))
+          );
           setSyncing(false);
         },
         handleErr
@@ -120,7 +146,15 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       subscribeCollection<ApplicationRecord>(
         "applications",
         "updatedAt",
-        setApplications,
+        (rows) => {
+          setApplications(
+            rows.map((a) => ({
+              ...a,
+              referenceNumber: normalizeBrandPrefix(a.referenceNumber, "SP-"),
+              visaRoute: normalizeVisaRoute(a.visaRoute),
+            }))
+          );
+        },
         handleErr
       ),
       subscribeCollection<AlertRecord>(
@@ -139,19 +173,19 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       subscribeSettingsDoc<OrgSettings>(
         "organization",
         DEFAULT_ORG_SETTINGS,
-        setOrgSettings,
+        (data) => setOrgSettings(sanitizeOrgSettings(data)),
         handleErr
       ),
       subscribeSettingsDoc<QuotaSettings>(
         "quotas",
         DEFAULT_QUOTA_SETTINGS,
-        setQuotaSettings,
+        (data) => setQuotaSettings(sanitizeQuotaSettings(data)),
         handleErr
       ),
       subscribeSettingsDoc<IntegrationSettings>(
         "integrations",
         DEFAULT_INTEGRATION_SETTINGS,
-        setIntegrationSettings,
+        (data) => setIntegrationSettings(sanitizeIntegrationSettings(data)),
         handleErr
       ),
     ];
