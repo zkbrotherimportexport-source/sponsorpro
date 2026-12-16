@@ -222,7 +222,7 @@ export function AuthScreen() {
 
         {/* Center Guidance + Login Table */}
         <main className="col-span-7 min-w-0 space-y-1.5 text-[10px] leading-snug text-slate-800 sm:space-y-2.5 sm:text-xs">
-          <h1 className="text-xs font-bold text-slate-900 sm:text-base">
+          <h1 className="text-xs font-bold text-[#0f2b56] sm:text-base">
             SponsorPro log in
           </h1>
 
@@ -250,7 +250,7 @@ export function AuthScreen() {
 
           <p>
             To log into SponsorPro, enter your User ID and password. You{" "}
-            <strong>MUST</strong> be an appointed Admin, Manager, or Staff member to
+            <strong className="font-bold text-[#0f2b56]">MUST</strong> be an appointed Admin, Manager, or Staff member to
             access worker records, Certificates of Sponsorship, and alert logs. Misuse
             of account credentials is audited automatically.
           </p>
@@ -266,7 +266,7 @@ export function AuthScreen() {
             document previews, and report downloads in SponsorPro.
           </p>
 
-          <p className="font-bold text-slate-900">
+          <p className="font-bold text-[#0f2b56]">
             You must never share your SponsorPro User ID and/or password with another
             person. Keep login details strictly confidential.
           </p>
@@ -289,7 +289,7 @@ export function AuthScreen() {
             )}
 
             <div className="border border-slate-300 bg-[#eceeef]">
-              <div className="border-b border-slate-300 bg-[#d8dbe0] px-2 py-1 text-[11px] font-bold text-slate-900 sm:px-3 sm:text-xs">
+              <div className="border-b border-slate-300 bg-[#d8dbe0] px-2 py-1 text-[11px] font-bold text-[#0f2b56] sm:px-3 sm:text-xs">
                 Portal log in
               </div>
               <div className="space-y-2 px-2 py-2 sm:px-3 sm:py-2.5">
@@ -312,9 +312,9 @@ export function AuthScreen() {
                       className="w-full min-w-0 border border-slate-700 bg-white px-1.5 py-1 text-[10.5px] text-slate-900 focus:ring-1 focus:ring-[#12325f] focus:outline-none sm:px-2 sm:text-xs"
                     />
                     {usesAlias && (
-                      <div className="mt-0.5 break-all text-[9.5px] leading-tight text-slate-600 sm:text-[11px]">
-                        Maps to{" "}
-                        <span className="font-mono text-slate-800">
+                      <div className="mt-0.5 flex flex-wrap gap-x-1 text-[9.5px] leading-tight text-slate-600 sm:text-[11px]">
+                        <span>Maps to</span>
+                        <span className="font-mono whitespace-nowrap text-slate-800">
                           {resolvedEmail.toLowerCase()}
                         </span>
                       </div>
