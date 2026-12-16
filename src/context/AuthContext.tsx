@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   onAuthStateChanged,
   sendPasswordResetEmail,
@@ -46,35 +46,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<TeamUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [permissionError, setPermissionError] = useState<string | null>(null);
+  const inFlightProfileRef = useRef<Map<string, Promise<TeamUser | null>>>(new Map());
 
   useEffect(() => {
     void initFirebaseAnalytics();
   }, []);
 
-  const loadProfile = async (user: User) => {
-    setPermissionError(null);
-    try {
-      let userDoc = await getUserProfile(user.uid);
-      if (!userDoc) {
-        userDoc = await createOrBootstrapUserProfile({
-          uid: user.uid,
-          email: user.email || "",
-          fullName: user.displayName || user.email?.split("@")[0] || "ZK User",
-        });
+  const loadProfile = (user: User): Promise<TeamUser | null> => {
+    const existingPromise = inFlightProfileRef.current.get(user.uid);
+    if (existingPromise) return existingPromise;
+
+    const promise = (async () => {
+      setPermissionError(null);
+      try {
+        let userDoc = await getUserProfile(user.uid);
+        if (!userDoc) {
+          userDoc = await createOrBootstrapUserProfile({
+            uid: user.uid,
+            email: user.email || "",
+            fullName: user.displayName || user.email?.split("@")[0] || "ZK User",
+          });
+        }
+        setProfile(userDoc);
+        return userDoc;
+      } catch (err: unknown) {
+        const code = (err as { code?: string })?.code || "";
+        const msg = err instanceof Error ? err.message : String(err);
+        if (code === "permission-denied" || msg.toLowerCase().includes("insufficient permissions")) {
+          setPermissionError(
+            "Your account does not currently have database permissions. Contact your administrator."
+          );
+        } else {
+          setPermissionError(msg);
+        }
+        setProfile(null);
+        return null;
+      } finally {
+        inFlightProfileRef.current.delete(user.uid);
       }
-      setProfile(userDoc);
-    } catch (err: unknown) {
-      const code = (err as { code?: string })?.code || "";
-      const msg = err instanceof Error ? err.message : String(err);
-      if (code === "permission-denied" || msg.toLowerCase().includes("insufficient permissions")) {
-        setPermissionError(
-          "Your account does not currently have database permissions. Contact your administrator."
-        );
-      } else {
-        setPermissionError(msg);
-      }
-      setProfile(null);
-    }
+    })();
+
+    inFlightProfileRef.current.set(user.uid, promise);
+    return promise;
   };
 
   useEffect(() => {
@@ -93,8 +106,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signIn = async (email: string, password: string) => {
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-    await loadProfile(cred.user);
-    const loaded = await getUserProfile(cred.user.uid).catch(() => null);
+    const loaded = await loadProfile(cred.user);
     if (loaded && loaded.active) {
       await writeAuditLog(
         {

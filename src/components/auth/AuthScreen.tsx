@@ -85,9 +85,18 @@ function SeeAlsoInfoIcon() {
   );
 }
 
+function getAuthErrorSignature(err: unknown): string {
+  const code =
+    err && typeof err === "object" && "code" in err && typeof err.code === "string"
+      ? err.code
+      : "";
+  const message = err instanceof Error ? err.message : "";
+  return `${code} ${message}`.trim();
+}
+
 export function AuthScreen() {
   const { signIn } = useAuth();
-  const [userId, setUserId] = useState("Info@zkbrothers");
+  const [userId, setUserId] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -96,8 +105,6 @@ export function AuthScreen() {
 
   const trimmedId = userId.trim();
   const candidates = resolveSignInCandidates(trimmedId);
-  const resolvedEmail = candidates[0] || "";
-  const usesAlias = Boolean(trimmedId) && resolvedEmail.toLowerCase() !== trimmedId.toLowerCase();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -118,25 +125,33 @@ export function AuthScreen() {
           return;
         } catch (err: unknown) {
           lastErr = err;
-          const raw = err instanceof Error ? err.message : "";
+          const sig = getAuthErrorSignature(err);
           const canRetryAlias =
             i < candidates.length - 1 &&
-            (raw.includes("auth/invalid-credential") || raw.includes("auth/user-not-found"));
+            (sig.includes("auth/invalid-credential") ||
+              sig.includes("auth/user-not-found") ||
+              sig.includes("auth/wrong-password") ||
+              sig.includes("auth/too-many-requests"));
           if (!canRetryAlias) throw err;
         }
       }
       if (lastErr) throw lastErr;
     } catch (err: unknown) {
-      const raw = err instanceof Error ? err.message : "Sign in failed";
-      if (raw.includes("auth/invalid-credential") || raw.includes("auth/invalid-email")) {
+      const sig = getAuthErrorSignature(err);
+      if (
+        sig.includes("auth/invalid-credential") ||
+        sig.includes("auth/invalid-email") ||
+        sig.includes("auth/user-not-found") ||
+        sig.includes("auth/wrong-password")
+      ) {
         setError(
-          "Invalid User ID or password. Verify your credentials or enter your full work email."
+          "Invalid User ID or password. Enter your registered account email and password."
         );
-      } else if (raw.includes("auth/user-disabled")) {
+      } else if (sig.includes("auth/user-disabled")) {
         setError("This account has been disabled. Contact your administrator.");
-      } else if (raw.includes("auth/too-many-requests")) {
-        setError("Too many failed attempts. Please wait before trying again.");
-      } else if (raw.includes("auth/operation-not-allowed")) {
+      } else if (sig.includes("auth/too-many-requests")) {
+        setError("Too many failed attempts. Please wait a few minutes before trying again.");
+      } else if (sig.includes("auth/operation-not-allowed")) {
         setError("Sign-in method is currently unavailable. Contact your administrator.");
       } else {
         setError("Unable to sign in. Please verify your credentials.");
@@ -147,7 +162,7 @@ export function AuthScreen() {
   };
 
   const handleCancel = () => {
-    setUserId("Info@zkbrothers");
+    setUserId("");
     setPassword("");
     setError(null);
     setInfoNotice(null);
@@ -323,10 +338,10 @@ export function AuthScreen() {
                 Portal log in
               </div>
               <div className="space-y-2 px-2 py-2 sm:px-3 sm:py-2.5">
-                <div className="grid grid-cols-12 items-start gap-1">
+                <div className="grid grid-cols-12 items-center gap-1">
                   <label
                     htmlFor="portal-user-id"
-                    className="col-span-4 pt-1 text-[10px] text-slate-800 sm:text-xs"
+                    className="col-span-4 text-[10px] text-slate-800 sm:text-xs"
                   >
                     User ID:
                   </label>
@@ -338,17 +353,8 @@ export function AuthScreen() {
                       autoComplete="username"
                       value={userId}
                       onChange={(e) => setUserId(e.target.value)}
-                      placeholder="Info@zkbrothers"
                       className="w-full min-w-0 border border-slate-700 bg-white px-1.5 py-1 text-[10.5px] text-slate-900 focus:ring-1 focus:ring-[#12325f] focus:outline-none sm:px-2 sm:text-xs"
                     />
-                    {usesAlias && (
-                      <div className="mt-0.5 flex flex-wrap gap-x-1 text-[9.5px] leading-tight text-slate-600 sm:text-[11px]">
-                        <span>Maps to</span>
-                        <span className="font-mono whitespace-nowrap text-slate-800">
-                          {resolvedEmail.toLowerCase()}
-                        </span>
-                      </div>
-                    )}
                   </div>
                 </div>
 
