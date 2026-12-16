@@ -21,13 +21,13 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  applicationName: "SponsorPro",
-  title: "SponsorPro · Sponsorship Management System",
+  applicationName: "UK Visas & Immigration",
+  title: "UK Visas & Immigration · Sponsorship Management System",
   description:
-    "Enterprise Visa, CoS Allocation, Document Vault, Compliance & Automated Expiry Alert Management Platform.",
+    "UK Visas & Immigration Sponsorship Management System — Visa, CoS Allocation, Document Vault, Compliance & Automated Expiry Alert Management Platform.",
   appleWebApp: {
     capable: true,
-    title: "SponsorPro",
+    title: "UK Visas & Immigration",
     statusBarStyle: "default",
   },
   icons: {

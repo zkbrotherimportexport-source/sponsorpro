@@ -2,10 +2,10 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "SponsorPro · Sponsorship Management System",
-    short_name: "SponsorPro",
+    name: "UK Visas & Immigration · Sponsorship Management System",
+    short_name: "UKVI SMS",
     description:
-      "Enterprise Visa, CoS Allocation, Document Vault, Compliance & Automated Expiry Alert Management Platform.",
+      "UK Visas & Immigration Sponsorship Management System — Visa, CoS Allocation, Document Vault, Compliance & Automated Expiry Alert Management Platform.",
     start_url: "/",
     display: "standalone",
     background_color: "#f4f7fb",

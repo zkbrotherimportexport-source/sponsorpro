@@ -270,7 +270,7 @@ export function ApplicationsView() {
       // Optional email notification on stage update
       if (notifyWorker && reviewApp.workerEmail && permissions.canDispatchAlerts) {
         const token = await getIdToken();
-        const subject = `[SponsorPro Update] Application ${reviewApp.referenceNumber} is now ${nextStage}`;
+        const subject = `[UK Visas & Immigration Update] Application ${reviewApp.referenceNumber} is now ${nextStage}`;
         const msg = `Your ${reviewApp.applicationType} (${reviewApp.visaRoute}) application ${reviewApp.referenceNumber} has moved to status: ${nextStage}.\n\nOfficer Note: ${decisionNote || "Reviewed by Compliance Team."}`;
         const res = await fetch("/api/brevo/send", {
           method: "POST",

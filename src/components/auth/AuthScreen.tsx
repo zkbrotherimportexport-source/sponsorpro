@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { PORTAL_BRAND } from "@/lib/constants";
 
@@ -93,6 +93,8 @@ function getAuthErrorSignature(err: unknown): string {
   return `${code} ${message}`.trim();
 }
 
+const PORTAL_WIDTH = 760;
+
 export function AuthScreen() {
   const { signIn } = useAuth();
   const [userId, setUserId] = useState("");
@@ -100,6 +102,35 @@ export function AuthScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
+  const [scale, setScale] = useState(1);
+  const [contentHeight, setContentHeight] = useState<number | null>(null);
+  const portalRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const updateScale = () => {
+      const vw = window.innerWidth;
+      if (vw < PORTAL_WIDTH + 16) {
+        setScale(Math.max(0.35, (vw - 12) / PORTAL_WIDTH));
+      } else {
+        setScale(1);
+      }
+    };
+    updateScale();
+    window.addEventListener("resize", updateScale);
+    return () => window.removeEventListener("resize", updateScale);
+  }, []);
+
+  useEffect(() => {
+    const el = portalRef.current;
+    if (!el) return;
+    const updateHeight = () => setContentHeight(el.offsetHeight);
+    updateHeight();
+    if (typeof ResizeObserver !== "undefined") {
+      const obs = new ResizeObserver(updateHeight);
+      obs.observe(el);
+      return () => obs.disconnect();
+    }
+  }, []);
 
   const trimmedId = userId.trim();
   const candidates = resolveSignInCandidates(trimmedId);
@@ -171,67 +202,83 @@ export function AuthScreen() {
   };
 
   return (
-    <div className="flex min-h-dvh flex-col overflow-x-hidden bg-white text-slate-900">
-      {/* Top Brand Header */}
-      <header className="w-full bg-white">
-        <div className="mx-auto flex w-full max-w-[780px] items-center px-2 py-2 sm:px-3 sm:py-2.5">
-          <div className="flex min-w-0 items-center gap-1 sm:gap-1.5">
-            <img
-              src={PORTAL_BRAND.logoPath}
-              alt="UK Visas & Immigration"
-              className="h-9 w-9 shrink-0 object-contain sm:h-11 sm:w-11"
-            />
-            <div className="min-w-0">
-              <div className="truncate text-[15px] font-normal leading-tight tracking-tight text-slate-900 sm:text-[22px]">
-                UK Visas &amp; Immigration
+    <div className="min-h-dvh overflow-x-hidden bg-white py-1 text-slate-900 sm:py-2">
+      <div
+        className="mx-auto overflow-hidden"
+        style={{
+          width: scale < 1 ? `${Math.round(PORTAL_WIDTH * scale)}px` : `${PORTAL_WIDTH}px`,
+          height: scale < 1 && contentHeight ? `${Math.ceil(contentHeight * scale)}px` : "auto",
+        }}
+      >
+        <div
+          ref={portalRef}
+          style={{
+            width: `${PORTAL_WIDTH}px`,
+            transform: scale < 1 ? `scale(${scale})` : undefined,
+            transformOrigin: "top left",
+          }}
+          className="flex flex-col bg-white"
+        >
+          {/* Top Brand Header */}
+          <header className="w-full bg-white">
+            <div className="flex items-center px-3 py-2.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <img
+                  src={PORTAL_BRAND.logoPath}
+                  alt="UK Visas & Immigration"
+                  className="h-11 w-11 shrink-0 object-contain"
+                />
+                <div className="min-w-0">
+                  <div className="truncate text-[22px] font-normal leading-tight tracking-tight text-slate-900">
+                    UK Visas &amp; Immigration
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
-        </div>
 
-        {/* Classic Stepped Blue Architectural Header & Breadcrumb Strip */}
-        <div className="mx-auto w-full max-w-[780px] px-2 sm:px-3">
-          {/* Upper stepped double blue line */}
-          <svg
-            viewBox="0 0 1000 13"
-            preserveAspectRatio="none"
-            className="block h-[10px] w-full sm:h-[12px]"
-            aria-hidden="true"
-          >
-            <path
-              d="M0,3 H342 L352,7 H974 L986,1 H1000 V3.5 H987 L975,9.5 H351 L341,5.5 H0 Z"
-              fill="#12325f"
-            />
-            <path
-              d="M0,7.5 H340 L350,11 H975 L987,5 H1000 V13 H0 Z"
-              fill="#12325f"
-            />
-          </svg>
+            {/* Classic Stepped Blue Architectural Header & Breadcrumb Strip */}
+            <div className="w-full px-3">
+              {/* Upper stepped double blue line */}
+              <svg
+                viewBox="0 0 1000 13"
+                preserveAspectRatio="none"
+                className="block h-[12px] w-full"
+                aria-hidden="true"
+              >
+                <path
+                  d="M0,3 H342 L352,7 H974 L986,1 H1000 V3.5 H987 L975,9.5 H351 L341,5.5 H0 Z"
+                  fill="#12325f"
+                />
+                <path
+                  d="M0,7.5 H340 L350,11 H975 L987,5 H1000 V13 H0 Z"
+                  fill="#12325f"
+                />
+              </svg>
 
-          {/* Main Navy Breadcrumb Band */}
-          <div className="bg-[#12325f] px-2.5 py-1 text-[9.5px] text-white sm:px-4 sm:py-1 sm:text-[11px]">
-            You are here &gt; Sponsorship management system &gt; SMS log in
-          </div>
+              {/* Main Navy Breadcrumb Band */}
+              <div className="bg-[#12325f] px-4 py-1 text-[11px] text-white">
+                You are here &gt; Sponsorship management system &gt; SMS log in
+              </div>
 
-          {/* Lower stepped left ledge */}
-          <svg
-            viewBox="0 0 1000 7"
-            preserveAspectRatio="none"
-            className="block h-[5px] w-full sm:h-[6px]"
-            aria-hidden="true"
-          >
-            <path d="M0,0 H732 L722,7 H0 Z" fill="#12325f" />
-          </svg>
-        </div>
-      </header>
+              {/* Lower stepped left ledge */}
+              <svg
+                viewBox="0 0 1000 7"
+                preserveAspectRatio="none"
+                className="block h-[6px] w-full"
+                aria-hidden="true"
+              >
+                <path d="M0,0 H732 L722,7 H0 Z" fill="#12325f" />
+              </svg>
+            </div>
+          </header>
 
-      {/* Main 3-Column Fixed-Width Portal Layout */}
-      <div className="mx-auto grid w-full max-w-[780px] flex-1 grid-cols-[minmax(0,18fr)_minmax(0,54fr)_minmax(0,28fr)] items-start gap-1.5 px-2 py-2.5 sm:grid-cols-[148px_1fr_175px] sm:gap-3 sm:px-3 sm:py-3.5">
-        {/* Left Navigation Column */}
-        <nav
-          aria-label="Portal links"
-          className="min-w-0 flex flex-col space-y-1.5 pt-0.5 text-[10px] sm:space-y-1.5 sm:text-[12px]"
-        >
+          {/* Main 3-Column Fixed-Width Portal Layout */}
+          <div className="grid w-full grid-cols-[148px_1fr_175px] items-start gap-3 px-3 py-3.5">
+            {/* Left Navigation Column */}
+            <nav
+              aria-label="Portal links"
+              className="flex min-w-0 flex-col space-y-1.5 pt-0.5 text-[12px]"
+            >
           {[
             {
               label: "Home",
@@ -251,7 +298,7 @@ export function AuthScreen() {
               label: "Contact",
               onClick: () =>
                 setInfoNotice(
-                  "Contact your SponsorPro System Administrator for account access or permissions support."
+                  "Contact your UK Visas & Immigration System Administrator for account access or permissions support."
                 ),
             },
           ].map((item) => (
@@ -268,8 +315,8 @@ export function AuthScreen() {
         </nav>
 
         {/* Center Guidance + Login Table */}
-        <main className="min-w-0 space-y-1.5 text-[10px] leading-[1.35] text-[#222222] sm:space-y-2 sm:text-[12px]">
-          <h1 className="text-[12px] font-bold text-[#0f2b56] sm:text-[15px]">
+        <main className="min-w-0 space-y-2 text-[12px] leading-[1.35] text-[#222222]">
+          <h1 className="text-[15px] font-bold text-[#0f2b56]">
             SMS log in
           </h1>
 
@@ -342,27 +389,27 @@ export function AuthScreen() {
             {error && (
               <div
                 role="alert"
-                className="border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[10.5px] font-medium text-rose-800 sm:text-xs"
+                className="border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-800"
               >
                 {error}
               </div>
             )}
 
             {infoNotice && (
-              <div className="border border-[#c9dced] bg-[#eef5fb] px-2.5 py-1.5 text-[10.5px] text-[#12325f] sm:text-xs">
+              <div className="border border-[#c9dced] bg-[#eef5fb] px-2.5 py-1.5 text-xs text-[#12325f]">
                 {infoNotice}
               </div>
             )}
 
             <div className="bg-[#e6e6e6]">
-              <div className="bg-[#d6d6d6] px-2 py-1 text-[10.5px] font-bold text-[#222222] sm:px-2.5 sm:text-[12px]">
+              <div className="bg-[#d6d6d6] px-2.5 py-1 text-[12px] font-bold text-[#222222]">
                 SMS log in
               </div>
-              <div className="space-y-1.5 px-2 py-2 sm:px-2.5 sm:py-2">
+              <div className="space-y-1.5 px-2.5 py-2">
                 <div className="grid grid-cols-12 items-center gap-1">
                   <label
                     htmlFor="portal-user-id"
-                    className="col-span-5 text-[10px] text-[#222222] sm:text-[12px]"
+                    className="col-span-5 text-[12px] text-[#222222]"
                   >
                     User ID:
                   </label>
@@ -374,7 +421,7 @@ export function AuthScreen() {
                       autoComplete="username"
                       value={userId}
                       onChange={(e) => setUserId(e.target.value)}
-                      className="w-full max-w-[165px] min-w-0 border-[1.5px] border-black bg-white px-1.5 py-0.5 text-[10.5px] text-slate-900 focus:outline-none sm:text-xs"
+                      className="w-full max-w-[165px] min-w-0 border-[1.5px] border-black bg-white px-1.5 py-0.5 text-xs text-slate-900 focus:outline-none"
                     />
                   </div>
                 </div>
@@ -382,7 +429,7 @@ export function AuthScreen() {
                 <div className="grid grid-cols-12 items-center gap-1">
                   <label
                     htmlFor="portal-password"
-                    className="col-span-5 text-[10px] text-[#222222] sm:text-[12px]"
+                    className="col-span-5 text-[12px] text-[#222222]"
                   >
                     Password:
                   </label>
@@ -394,7 +441,7 @@ export function AuthScreen() {
                       autoComplete="current-password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      className="w-full max-w-[165px] min-w-0 border border-[#999999] bg-white px-1.5 py-0.5 text-[10.5px] text-slate-900 focus:border-black focus:outline-none sm:text-xs"
+                      className="w-full max-w-[165px] min-w-0 border border-[#999999] bg-white px-1.5 py-0.5 text-xs text-slate-900 focus:border-black focus:outline-none"
                     />
                   </div>
                 </div>
@@ -405,7 +452,7 @@ export function AuthScreen() {
               <button
                 type="submit"
                 disabled={busy}
-                className="border border-[#0b2242] bg-[#12325f] px-2.5 py-1 text-[10px] font-bold text-white shadow-[inset_1px_1px_0_rgba(255,255,255,0.3)] transition hover:bg-[#0d2446] disabled:cursor-not-allowed disabled:opacity-60 sm:px-3 sm:py-1 sm:text-[11px]"
+                className="border border-[#0b2242] bg-[#12325f] px-3 py-1 text-[11px] font-bold text-white shadow-[inset_1px_1px_0_rgba(255,255,255,0.3)] transition hover:bg-[#0d2446] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {busy ? "Logging in..." : "Log in"}
               </button>
@@ -413,7 +460,7 @@ export function AuthScreen() {
                 type="button"
                 onClick={handleCancel}
                 disabled={busy}
-                className="border border-[#0b2242] bg-[#12325f] px-2.5 py-1 text-[10px] font-bold text-white shadow-[inset_1px_1px_0_rgba(255,255,255,0.3)] transition hover:bg-[#0d2446] disabled:opacity-60 sm:px-3 sm:py-1 sm:text-[11px]"
+                className="border border-[#0b2242] bg-[#12325f] px-3 py-1 text-[11px] font-bold text-white shadow-[inset_1px_1px_0_rgba(255,255,255,0.3)] transition hover:bg-[#0d2446] disabled:opacity-60"
               >
                 Cancel
               </button>
@@ -422,9 +469,9 @@ export function AuthScreen() {
         </main>
 
         {/* Right SEE ALSO Sidebar */}
-        <aside className="min-w-0 text-[9.5px] leading-snug sm:text-[11.5px]">
+        <aside className="min-w-0 text-[11.5px] leading-snug">
           <div className="border border-[#c9dced] bg-[#e9f3fa]">
-            <div className="flex items-center justify-between gap-1 border-b border-[#c9dced] bg-gradient-to-b from-[#d8dde4] via-[#eef1f5] to-[#e4e8ee] px-1.5 py-1 font-bold tracking-wide text-[#0f2b56] sm:px-2.5 sm:py-1">
+            <div className="flex items-center justify-between gap-1 border-b border-[#c9dced] bg-gradient-to-b from-[#d8dde4] via-[#eef1f5] to-[#e4e8ee] px-2.5 py-1 font-bold tracking-wide text-[#0f2b56]">
               <span className="truncate">SEE ALSO</span>
               <SeeAlsoInfoIcon />
             </div>
@@ -437,7 +484,7 @@ export function AuthScreen() {
                       "Sponsorship includes Worker Directory, CoS Quotas, Visa Applications, Document Vault, Reports (PDF/Excel), and automated 90/60/30/7-day expiry alerts."
                     )
                   }
-                  className="flex w-full items-start gap-1.5 px-1.5 py-1.5 text-left hover:bg-[#e3eff9] sm:gap-2 sm:px-3 sm:py-2"
+                  className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-[#e3eff9]"
                 >
                   <svg
                     viewBox="0 0 6 8"
@@ -462,7 +509,7 @@ export function AuthScreen() {
                       "Information for sponsors: manage Global Business Mobility CoS quotas, licence compliance, and worker visas in one dashboard."
                     )
                   }
-                  className="flex w-full items-start gap-1.5 px-1.5 py-1.5 text-left hover:bg-[#e3eff9] sm:gap-2 sm:px-3 sm:py-2"
+                  className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-[#e3eff9]"
                 >
                   <svg
                     viewBox="0 0 6 8"
@@ -487,7 +534,7 @@ export function AuthScreen() {
                       "Accessibility Statement: keyboard navigation, semantic contrast, and responsive layouts are supported across all portal workflows."
                     )
                   }
-                  className="flex w-full items-start gap-1.5 px-1.5 py-1.5 text-left hover:bg-[#e3eff9] sm:gap-2 sm:px-3 sm:py-2"
+                  className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-[#e3eff9]"
                 >
                   <svg
                     viewBox="0 0 6 8"
@@ -512,7 +559,7 @@ export function AuthScreen() {
                       "Cookie Statement: essential session storage and authentication tokens are used strictly for portal security and preference persistence."
                     )
                   }
-                  className="flex w-full items-start gap-1.5 px-1.5 py-1.5 text-left hover:bg-[#e3eff9] sm:gap-2 sm:px-3 sm:py-2"
+                  className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-[#e3eff9]"
                 >
                   <svg
                     viewBox="0 0 6 8"
@@ -532,6 +579,8 @@ export function AuthScreen() {
             </ul>
           </div>
         </aside>
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -858,7 +858,7 @@ export function AlertsView() {
           <div className="space-y-4 text-xs">
             <div className="overflow-hidden rounded-xl border border-slate-200">
               <div className="border-b-4 border-[#d4af37] bg-[#1a365d] px-5 py-4 text-white">
-                <div className="text-sm font-bold">SponsorPro · Compliance Portal</div>
+                <div className="text-sm font-bold">UK Visas &amp; Immigration · Sponsorship Management System</div>
                 <div className="text-[11px] text-slate-200">
                   UKVI Sponsor Compliance &amp; Visa Expiry Automated Notice
                 </div>

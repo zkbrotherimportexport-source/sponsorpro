@@ -28,11 +28,11 @@ export async function POST(req: Request) {
       toName: body?.senderName || "Compliance Team",
       senderName: body?.senderName || cfg.senderName,
       senderEmail: body?.senderEmail || cfg.senderEmail,
-      subject: "SponsorPro · Email Integration Verified",
+      subject: "UK Visas & Immigration · Email Integration Verified",
       htmlContent: buildGeneralAlertHtml({
         title: "Transactional Alert Test Successful",
         recipientName: "Compliance Officer",
-        body: "This is a live verification email from SponsorPro. Automated 90, 60, 30, and 7-day visa expiry reminders and compliance alerts are active.",
+        body: "This is a live verification email from UK Visas & Immigration. Automated 90, 60, 30, and 7-day visa expiry reminders and compliance alerts are active.",
         senderName: body?.senderName || cfg.senderName,
       }),
       tags: ["sponsorpro", "test"],

@@ -239,7 +239,7 @@ export function buildExpiryAlertHtml(params: {
                 Dear ${params.workerName} &amp; Compliance Team,
               </p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#334155;">
-                Our automated SponsorPro monitoring system has triggered the <strong>${params.thresholdLabel}</strong> compliance milestone for the sponsorship record summarized below. Please verify right-to-work documents, CoS renewal requirements, and UKVI extension schedules promptly.
+                Our automated ${PORTAL_BRAND.appName} monitoring system has triggered the <strong>${params.thresholdLabel}</strong> compliance milestone for the sponsorship record summarized below. Please verify right-to-work documents, CoS renewal requirements, and UKVI extension schedules promptly.
               </p>
 
               <table width="100%" cellspacing="0" cellpadding="8" style="border-collapse:collapse;margin-bottom:22px;font-size:13px;border:1px solid #e2e8f0;border-radius:8px;">
@@ -277,7 +277,7 @@ export function buildExpiryAlertHtml(params: {
               <ul style="margin:0 0 22px;padding-left:18px;font-size:13px;line-height:1.7;color:#475569;">
                 <li>Verify valid passport (&ge; 6 months remaining) and updated Right to Work share code.</li>
                 <li>Confirm CoS extension allocation availability under the annual sponsor quota.</li>
-                <li>Submit extension or renewal review inside SponsorPro before the UKVI cutoff.</li>
+                <li>Submit extension or renewal review inside the ${PORTAL_BRAND.tagline} before the UKVI cutoff.</li>
               </ul>
             </td>
           </tr>

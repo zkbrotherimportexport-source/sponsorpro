@@ -64,7 +64,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           userDoc = await createOrBootstrapUserProfile({
             uid: user.uid,
             email: user.email || "",
-            fullName: user.displayName || user.email?.split("@")[0] || "SponsorPro User",
+            fullName: user.displayName || user.email?.split("@")[0] || "UK Visas & Immigration User",
           });
         }
         setProfile(userDoc);
@@ -146,7 +146,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           entityType: "System",
           entityId: loaded.uid,
           entityName: loaded.fullName,
-          details: `Signed in to SponsorPro (${loaded.role})`,
+          details: `Signed in to UK Visas & Immigration (${loaded.role})`,
         }
       ).catch(() => {});
     }

@@ -259,7 +259,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     {PORTAL_BRAND.companyName}
                   </span>
                   <span className="rounded bg-[#d4af37]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#8a6d14]">
-                    PRO
+                    SMS
                   </span>
                 </div>
                 <p className="truncate text-[11px] text-slate-500">
@@ -401,7 +401,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Link
               href="/"
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white p-0.5 shadow-xs lg:hidden"
-              aria-label="SponsorPro Dashboard"
+              aria-label="UK Visas & Immigration Dashboard"
             >
               <img
                 src={PORTAL_BRAND.logoPath}
@@ -416,7 +416,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 alt=""
                 className="h-4 w-4 object-contain"
               />
-              <span>SponsorPro</span>
+              <span>UK Visas &amp; Immigration</span>
               <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
               <currentNav.icon className="h-3.5 w-3.5 text-[#1a365d]" />
               <span className="text-[#1a365d]">{currentNav.label}</span>

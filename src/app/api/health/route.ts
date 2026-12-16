@@ -5,7 +5,7 @@ export async function GET() {
   const brevo = getBrevoConfig();
   return NextResponse.json({
     ok: true,
-    service: "SponsorPro · Sponsorship Management System",
+    service: "UK Visas & Immigration · Sponsorship Management System",
     firebaseConfigured: Boolean(
       process.env.NEXT_PUBLIC_FIREBASE_API_KEY &&
         process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID

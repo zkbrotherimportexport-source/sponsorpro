@@ -21,7 +21,7 @@ export function ProtectedApp({ children }: { children: React.ReactNode }) {
         </div>
         <div className="mt-4 flex items-center gap-2 text-sm font-medium text-slate-600">
           <span className="h-2 w-2 animate-ping rounded-full bg-[#1a365d]" />
-          Loading SponsorPro...
+          Loading UK Visas &amp; Immigration...
         </div>
       </div>
     );
@@ -42,7 +42,7 @@ export function ProtectedApp({ children }: { children: React.ReactNode }) {
             Account Access Suspended
           </h1>
           <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-            Your SponsorPro account ({profile.email}) is currently deactivated by an
+            Your UK Visas &amp; Immigration account ({profile.email}) is currently deactivated by an
             administrator. Contact your System Administrator to restore access.
           </p>
           <button

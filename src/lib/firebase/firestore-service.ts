@@ -104,7 +104,7 @@ export async function createOrBootstrapUserProfile(params: {
   const now = new Date().toISOString();
   const role: UserRole = claimed ? "Staff" : "Admin";
 
-  const rawName = (params.fullName || params.email.split("@")[0] || "SponsorPro User").trim();
+  const rawName = (params.fullName || params.email.split("@")[0] || "UK Visas & Immigration User").trim();
   const safeName = rawName.length >= 2 ? rawName : `${rawName} User`;
 
   const profile: TeamUser = {

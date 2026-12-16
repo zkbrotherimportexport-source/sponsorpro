@@ -9,9 +9,9 @@ import type {
 } from "@/types";
 
 export const PORTAL_BRAND = {
-  appName: "SponsorPro",
+  appName: "UK Visas & Immigration",
   tagline: "Sponsorship Management System",
-  companyName: "SponsorPro",
+  companyName: "UK Visas & Immigration",
   legalEntity: "Sponsorship Management System",
   email: "",
   logoPath: "/assets/aistudio/zk-logo_4f704e9f.png",
@@ -52,7 +52,7 @@ export const DEFAULT_INTEGRATION_SETTINGS: IntegrationSettings = {
   cloudinaryCloudName: process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || "",
   cloudinaryUploadPreset: process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET || "",
   cloudinaryFolder: "sponsorpro/documents",
-  brevoSenderName: "SponsorPro",
+  brevoSenderName: "UK Visas & Immigration",
   brevoSenderEmail: "",
   brevoComplianceCcEmail: "",
   autoThresholds: {
@@ -231,7 +231,10 @@ export function sanitizeOrgSettings(raw: OrgSettings): OrgSettings {
 
   return {
     ...raw,
-    companyName: hasZkName(raw.companyName) ? PORTAL_BRAND.companyName : raw.companyName,
+    companyName:
+      hasZkName(raw.companyName) || raw.companyName === "SponsorPro"
+        ? PORTAL_BRAND.companyName
+        : raw.companyName,
     legalEntity: hasZkName(raw.legalEntity) ? PORTAL_BRAND.legalEntity : raw.legalEntity,
     website: legacySite ? "" : raw.website,
     sponsorLicenceNumber: legacyLicence ? "275F2XVB8" : raw.sponsorLicenceNumber,
@@ -266,14 +269,17 @@ export function sanitizeLegacyAuditText(text?: string): string {
     .replace(/\bZKB-/gi, "SP-")
     .replace(/Skilled Worker/gi, "Global Business Mobility")
     .replace(/zkbrotherimportexport(@gmail\.com)?/gi, "Administrator")
-    .replace(/ZK\s*Brothers?/gi, "SponsorPro");
+    .replace(/ZK\s*Brothers?/gi, "UK Visas & Immigration")
+    .replace(/SponsorPro/gi, "UK Visas & Immigration");
 }
 
 export function sanitizeIntegrationSettings(
   raw: IntegrationSettings
 ): IntegrationSettings {
   const legacyFolder = (raw.cloudinaryFolder || "").includes("zkbrothers");
-  const legacySender = (raw.brevoSenderName || "").toLowerCase().includes("zk");
+  const legacySender =
+    (raw.brevoSenderName || "").toLowerCase().includes("zk") ||
+    (raw.brevoSenderName || "").toLowerCase() === "sponsorpro";
   const legacyEmail =
     (raw.brevoSenderEmail || "").toLowerCase() === "zkbrotherimportexport@gmail.com";
   const legacyCc =
@@ -281,7 +287,7 @@ export function sanitizeIntegrationSettings(
   return {
     ...raw,
     cloudinaryFolder: legacyFolder ? "sponsorpro/documents" : raw.cloudinaryFolder,
-    brevoSenderName: legacySender ? "SponsorPro" : raw.brevoSenderName,
+    brevoSenderName: legacySender ? "UK Visas & Immigration" : raw.brevoSenderName,
     brevoSenderEmail: legacyEmail ? "" : raw.brevoSenderEmail,
     brevoComplianceCcEmail: legacyCc ? "" : raw.brevoComplianceCcEmail,
   };
