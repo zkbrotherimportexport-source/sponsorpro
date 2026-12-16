@@ -91,20 +91,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
+    if (!auth) {
+      setLoading(false);
+      return;
+    }
+    let resolved = false;
+    const fallbackTimer = window.setTimeout(() => {
+      if (!resolved) {
+        setLoading(false);
+      }
+    }, 5000);
+
     const unsub = onAuthStateChanged(auth, async (user) => {
+      resolved = true;
+      window.clearTimeout(fallbackTimer);
       setFirebaseUser(user);
       if (user) {
-        await loadProfile(user);
+        await Promise.race([
+          loadProfile(user),
+          new Promise<null>((resolve) =>
+            window.setTimeout(() => resolve(null), 6000)
+          ),
+        ]);
       } else {
         setProfile(null);
         setPermissionError(null);
       }
       setLoading(false);
     });
-    return () => unsub();
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      unsub();
+    };
   }, []);
 
   const signIn = async (email: string, password: string) => {
+    if (!auth) {
+      const err = new Error("Authentication service is not configured.") as Error & { code: string };
+      err.code = "auth/not-configured";
+      throw err;
+    }
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
     const loaded = await loadProfile(cred.user);
     if (loaded && loaded.active) {
@@ -127,6 +153,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const sendResetEmail = async (email: string) => {
+    if (!auth) {
+      const err = new Error("Authentication service is not configured.") as Error & { code: string };
+      err.code = "auth/not-configured";
+      throw err;
+    }
     await sendPasswordResetEmail(auth, email.trim());
   };
 
@@ -147,7 +178,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = async () => {
-    await signOut(auth);
+    if (auth) {
+      await signOut(auth);
+    }
     setProfile(null);
     setPermissionError(null);
   };

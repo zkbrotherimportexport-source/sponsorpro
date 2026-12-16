@@ -1,7 +1,6 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 
-const FIREBASE_PROJECT_ID =
-  process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "sponsorpro-eba73";
+const FIREBASE_PROJECT_ID = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "";
 
 const FIREBASE_JWKS = createRemoteJWKSet(
   new URL(
@@ -21,7 +20,7 @@ export async function verifyFirebaseIdToken(
     return null;
   }
   const token = authHeader.slice(7).trim();
-  if (!token) return null;
+  if (!token || !FIREBASE_PROJECT_ID) return null;
 
   try {
     const { payload } = await jwtVerify(token, FIREBASE_JWKS, {

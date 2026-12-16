@@ -152,6 +152,10 @@ export function AuthScreen() {
         setError("Too many failed attempts. Please wait a few minutes before trying again.");
       } else if (sig.includes("auth/operation-not-allowed")) {
         setError("Sign-in method is currently unavailable. Contact your administrator.");
+      } else if (sig.includes("auth/not-configured")) {
+        setError(
+          "Sign-in service is not configured yet. Configure the required portal environment variables or contact your administrator."
+        );
       } else {
         setError("Unable to sign in. Please verify your credentials.");
       }
@@ -172,15 +176,15 @@ export function AuthScreen() {
       {/* Top Brand Header */}
       <header className="w-full bg-white">
         <div className="mx-auto flex max-w-6xl items-center px-2.5 py-2 sm:px-6 sm:py-2.5">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             <img
               src={PORTAL_BRAND.logoPath}
-              alt={PORTAL_BRAND.appName}
+              alt="UK Visas & Immigration"
               className="h-9 w-9 shrink-0 object-contain sm:h-12 sm:w-12"
             />
             <div className="min-w-0">
-              <div className="truncate text-sm font-semibold leading-tight tracking-tight text-slate-900 sm:text-xl">
-                {PORTAL_BRAND.appName} &middot; {PORTAL_BRAND.tagline}
+              <div className="truncate text-base font-normal leading-tight tracking-tight text-slate-900 sm:text-[26px]">
+                UK Visas &amp; Immigration
               </div>
             </div>
           </div>
@@ -267,17 +271,16 @@ export function AuthScreen() {
         {/* Center Guidance + Login Table */}
         <main className="col-span-7 min-w-0 space-y-1.5 text-[10px] leading-snug text-slate-800 sm:space-y-2.5 sm:text-xs">
           <h1 className="text-xs font-bold text-[#0f2b56] sm:text-base">
-            Sponsorship log in
+            SMS log in
           </h1>
 
           <p>
-            You must hold an authorised compliance account to log into
-            Sponsorship.
+            You must hold a sponsor licence to be able to log into SMS.
           </p>
 
           <p>
-            If you do not have an active account or need role permissions updated,
-            please submit an{" "}
+            If you don&apos;t hold a licence or you want to add a route to an
+            existing licence, please use the{" "}
             <button
               type="button"
               onClick={() =>
@@ -287,32 +290,36 @@ export function AuthScreen() {
               }
               className="text-[#12325f] underline hover:text-[#0d2446]"
             >
-              application
+              sponsor application
             </button>
             .
           </p>
 
           <p>
-            To log into Sponsorship, enter your User ID and password. You{" "}
-            <strong className="font-bold text-[#0f2b56]">MUST</strong> be an appointed Admin, Manager, or Staff member to
-            access worker records, Certificates of Sponsorship, and alert logs. Misuse
-            of account credentials is audited automatically.
+            To log into SMS, enter your SMS user ID and password. You{" "}
+            <strong className="font-bold text-[#0f2b56]">MUST</strong> be an
+            appointed Level 1 or 2 user to access SMS and to use any functions
+            in the system. Misuse of SMS user IDs may lead to action being
+            taken against you.
           </p>
 
           <p>
-            If you are copying and pasting your User ID and/or password, please ensure
-            trailing spaces are not included at the end. Repeated failed sign-in attempts
-            may temporarily lock access for security protection.
+            If you are copying and pasting your user ID and/or password, please
+            ensure that spaces are not included at the end. If you enter an
+            incorrect user ID or password three times, your account will be
+            locked for approximately 20 minutes. If this occurs, you should try
+            again later.
           </p>
 
           <p>
-            You must have JavaScript enabled in your browser to use real-time sync,
-            document previews, and report downloads in Sponsorship.
+            You must have Javascript enabled on your browser and a PDF viewer
+            installed to use some functions in SMS.
           </p>
 
           <p className="font-bold text-[#0f2b56]">
-            You must never share your Sponsorship User ID and/or password with another
-            person. Keep login details strictly confidential.
+            You must never share your SMS user ID and/or password with another
+            person. Misuse of SMS user IDs and/or passwords may lead to action
+            being taken against you.
           </p>
 
           {/* Compact Two-Tone Login Box */}
@@ -422,10 +429,21 @@ export function AuthScreen() {
                       "Sponsorship includes Worker Directory, CoS Quotas, Visa Applications, Document Vault, Reports (PDF/Excel), and automated 90/60/30/7-day expiry alerts."
                     )
                   }
-                  className="flex w-full items-start gap-1 px-1.5 py-1.5 text-left hover:bg-[#e3eff9] sm:gap-1.5 sm:px-3 sm:py-2"
+                  className="flex w-full items-start gap-1.5 px-1.5 py-1.5 text-left hover:bg-[#e3eff9] sm:gap-2 sm:px-3 sm:py-2"
                 >
-                  <span className="shrink-0 text-[#3b6ca8]">&gt;</span>
-                  <span className="min-w-0 break-words">Sponsorship Guidance &amp; User Guides</span>
+                  <svg
+                    viewBox="0 0 6 8"
+                    className="mt-1 h-2 w-1.5 shrink-0"
+                    aria-hidden="true"
+                  >
+                    <rect x="0" y="1" width="1.5" height="1.5" fill="#7dc5eb" />
+                    <rect x="1.5" y="2.5" width="1.5" height="1.5" fill="#7dc5eb" />
+                    <rect x="0" y="4" width="1.5" height="1.5" fill="#7dc5eb" />
+                    <rect x="3" y="2.5" width="1.5" height="1.5" fill="#7dc5eb" />
+                  </svg>
+                  <span className="min-w-0 break-words">
+                    Sponsor guidance and SMS User Guides (opens in a new window)
+                  </span>
                 </button>
               </li>
               <li>
@@ -433,13 +451,24 @@ export function AuthScreen() {
                   type="button"
                   onClick={() =>
                     setInfoNotice(
-                      "Information for Sponsors: manage Global Business Mobility CoS quotas, licence compliance, and worker visas in one dashboard."
+                      "Information for sponsors: manage Global Business Mobility CoS quotas, licence compliance, and worker visas in one dashboard."
                     )
                   }
-                  className="flex w-full items-start gap-1 px-1.5 py-1.5 text-left hover:bg-[#e3eff9] sm:gap-1.5 sm:px-3 sm:py-2"
+                  className="flex w-full items-start gap-1.5 px-1.5 py-1.5 text-left hover:bg-[#e3eff9] sm:gap-2 sm:px-3 sm:py-2"
                 >
-                  <span className="shrink-0 text-[#3b6ca8]">&gt;</span>
-                  <span className="min-w-0 break-words">Information for Sponsors</span>
+                  <svg
+                    viewBox="0 0 6 8"
+                    className="mt-1 h-2 w-1.5 shrink-0"
+                    aria-hidden="true"
+                  >
+                    <rect x="0" y="1" width="1.5" height="1.5" fill="#7dc5eb" />
+                    <rect x="1.5" y="2.5" width="1.5" height="1.5" fill="#7dc5eb" />
+                    <rect x="0" y="4" width="1.5" height="1.5" fill="#7dc5eb" />
+                    <rect x="3" y="2.5" width="1.5" height="1.5" fill="#7dc5eb" />
+                  </svg>
+                  <span className="min-w-0 break-words">
+                    Information for sponsors (opens in a new window)
+                  </span>
                 </button>
               </li>
               <li>
@@ -447,13 +476,24 @@ export function AuthScreen() {
                   type="button"
                   onClick={() =>
                     setInfoNotice(
-                      "Role-based access controls enforce Admin, Manager, and Staff permissions and record an immutable audit trail."
+                      "Accessibility Statement: keyboard navigation, semantic contrast, and responsive layouts are supported across all portal workflows."
                     )
                   }
-                  className="flex w-full items-start gap-1 px-1.5 py-1.5 text-left hover:bg-[#e3eff9] sm:gap-1.5 sm:px-3 sm:py-2"
+                  className="flex w-full items-start gap-1.5 px-1.5 py-1.5 text-left hover:bg-[#e3eff9] sm:gap-2 sm:px-3 sm:py-2"
                 >
-                  <span className="shrink-0 text-[#3b6ca8]">&gt;</span>
-                  <span className="min-w-0 break-words">Security &amp; Access Policy</span>
+                  <svg
+                    viewBox="0 0 6 8"
+                    className="mt-1 h-2 w-1.5 shrink-0"
+                    aria-hidden="true"
+                  >
+                    <rect x="0" y="1" width="1.5" height="1.5" fill="#7dc5eb" />
+                    <rect x="1.5" y="2.5" width="1.5" height="1.5" fill="#7dc5eb" />
+                    <rect x="0" y="4" width="1.5" height="1.5" fill="#7dc5eb" />
+                    <rect x="3" y="2.5" width="1.5" height="1.5" fill="#7dc5eb" />
+                  </svg>
+                  <span className="min-w-0 break-words">
+                    Accessibility Statement (opens in a new window)
+                  </span>
                 </button>
               </li>
               <li>
@@ -461,13 +501,24 @@ export function AuthScreen() {
                   type="button"
                   onClick={() =>
                     setInfoNotice(
-                      "Account & password reset support: contact your portal System Administrator."
+                      "Cookie Statement: essential session storage and authentication tokens are used strictly for portal security and preference persistence."
                     )
                   }
-                  className="flex w-full items-start gap-1 px-1.5 py-1.5 text-left hover:bg-[#e3eff9] sm:gap-1.5 sm:px-3 sm:py-2"
+                  className="flex w-full items-start gap-1.5 px-1.5 py-1.5 text-left hover:bg-[#e3eff9] sm:gap-2 sm:px-3 sm:py-2"
                 >
-                  <span className="shrink-0 text-[#3b6ca8]">&gt;</span>
-                  <span className="min-w-0 break-words">Account Support &amp; Helpdesk</span>
+                  <svg
+                    viewBox="0 0 6 8"
+                    className="mt-1 h-2 w-1.5 shrink-0"
+                    aria-hidden="true"
+                  >
+                    <rect x="0" y="1" width="1.5" height="1.5" fill="#7dc5eb" />
+                    <rect x="1.5" y="2.5" width="1.5" height="1.5" fill="#7dc5eb" />
+                    <rect x="0" y="4" width="1.5" height="1.5" fill="#7dc5eb" />
+                    <rect x="3" y="2.5" width="1.5" height="1.5" fill="#7dc5eb" />
+                  </svg>
+                  <span className="min-w-0 break-words">
+                    Cookie Statement (opens in a new window)
+                  </span>
                 </button>
               </li>
             </ul>

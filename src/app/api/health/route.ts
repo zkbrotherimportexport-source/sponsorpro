@@ -6,8 +6,11 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     service: "SponsorPro · Sponsorship Management System",
-    firebaseProjectId:
-      process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "sponsorpro-eba73",
+    firebaseConfigured: Boolean(
+      process.env.NEXT_PUBLIC_FIREBASE_API_KEY &&
+        process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID
+    ),
+    firebaseProjectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || null,
     brevoConfigured: brevo.configured,
     brevoSenderConfigured: Boolean(brevo.senderEmail),
     cloudinaryEnvConfigured: Boolean(

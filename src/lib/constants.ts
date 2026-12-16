@@ -14,7 +14,7 @@ export const PORTAL_BRAND = {
   companyName: "SponsorPro",
   legalEntity: "Sponsorship Management System",
   email: "",
-  logoPath: "/images/zk-logo.png",
+  logoPath: "/assets/aistudio/zk-logo_4f704e9f.png",
 };
 
 export const DEFAULT_ORG_SETTINGS: OrgSettings = {
