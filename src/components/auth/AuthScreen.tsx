@@ -153,7 +153,7 @@ export function AuthScreen() {
             </div>
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold leading-tight tracking-tight text-slate-900 sm:text-xl">
-                {ZK_BRAND.companyName} &middot; {ZK_BRAND.appName}
+                UK Brothers &middot; {ZK_BRAND.appName}
               </div>
             </div>
           </div>
