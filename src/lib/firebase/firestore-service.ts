@@ -1033,14 +1033,14 @@ export async function ensureCoreExpansionRecords(
     if (key) existingCosByNum.set(key, d.id);
   });
 
-  const existingWorkerByCos = new Map<string, string>();
+  const existingWorkerByCos = new Map<string, { id: string; cosId?: string }>();
   const existingEmployeeCodes = new Set<string>();
   const existingPassports = new Set<string>();
   const existingEmails = new Set<string>();
   workersSnap.docs.forEach((d) => {
     const w = d.data() as Worker;
     const cosKey = String(w.cosNumber || "").trim().toUpperCase();
-    if (cosKey) existingWorkerByCos.set(cosKey, d.id);
+    if (cosKey) existingWorkerByCos.set(cosKey, { id: d.id, cosId: w.cosId });
     if (w.employeeCode) existingEmployeeCodes.add(w.employeeCode.trim().toUpperCase());
     if (w.passportNumber) existingPassports.add(w.passportNumber.trim().toUpperCase());
     if (w.email) existingEmails.add(w.email.trim().toLowerCase());
@@ -1051,14 +1051,16 @@ export async function ensureCoreExpansionRecords(
 
   CORE_EXPANSION_RECORDS.forEach((rec, index) => {
     const cosKey = rec.cosNumber.trim().toUpperCase();
-    const existingWorkerId = existingWorkerByCos.get(cosKey);
+    const existingWorker = existingWorkerByCos.get(cosKey);
+    const existingWorkerId = existingWorker?.id;
     const existingCosId = existingCosByNum.get(cosKey);
+    const preferredCosId = existingCosId || existingWorker?.cosId;
 
     const workerRef = existingWorkerId
       ? doc(db, "workers", existingWorkerId)
       : doc(collection(db, "workers"));
-    const cosRef = existingCosId
-      ? doc(db, "cosAllocations", existingCosId)
+    const cosRef = preferredCosId
+      ? doc(db, "cosAllocations", preferredCosId)
       : doc(collection(db, "cosAllocations"));
 
     if (!existingWorkerId) {
