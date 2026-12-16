@@ -172,11 +172,39 @@ export function AuthScreen() {
           </div>
         </div>
 
-        {/* Classic Navy Breadcrumb Strip with Gold Trim */}
-        <div className="border-t-2 border-[#d4af37] bg-[#12325f] text-white">
-          <div className="mx-auto max-w-6xl px-2.5 py-1 text-[10px] sm:px-6 sm:py-1.5 sm:text-xs">
+        {/* Classic Stepped Blue Architectural Header & Breadcrumb Strip */}
+        <div className="mx-auto w-full max-w-6xl px-2 sm:px-6">
+          {/* Upper stepped double blue line */}
+          <svg
+            viewBox="0 0 1000 13"
+            preserveAspectRatio="none"
+            className="block h-[11px] w-full sm:h-[13px]"
+            aria-hidden="true"
+          >
+            <path
+              d="M0,3 H342 L352,7 H974 L986,1 H1000 V3.5 H987 L975,9.5 H351 L341,5.5 H0 Z"
+              fill="#12325f"
+            />
+            <path
+              d="M0,7.5 H340 L350,11 H975 L987,5 H1000 V13 H0 Z"
+              fill="#12325f"
+            />
+          </svg>
+
+          {/* Main Navy Breadcrumb Band */}
+          <div className="bg-[#12325f] px-2.5 py-1 text-[10px] text-white sm:px-4 sm:py-1.5 sm:text-xs">
             You are here &gt; Sponsorship management system &gt; Portal log in
           </div>
+
+          {/* Lower stepped left ledge */}
+          <svg
+            viewBox="0 0 1000 7"
+            preserveAspectRatio="none"
+            className="block h-[5px] w-full sm:h-[7px]"
+            aria-hidden="true"
+          >
+            <path d="M0,0 H704 L692,7 H0 Z" fill="#12325f" />
+          </svg>
         </div>
       </header>
 
