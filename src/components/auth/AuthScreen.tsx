@@ -97,7 +97,6 @@ export function AuthScreen() {
   const { signIn } = useAuth();
   const [userId, setUserId] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
@@ -175,15 +174,15 @@ export function AuthScreen() {
     <div className="flex min-h-dvh flex-col overflow-x-hidden bg-white text-slate-900">
       {/* Top Brand Header */}
       <header className="w-full bg-white">
-        <div className="mx-auto flex max-w-6xl items-center px-2.5 py-2 sm:px-6 sm:py-2.5">
-          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+        <div className="mx-auto flex w-full max-w-[780px] items-center px-2 py-2 sm:px-3 sm:py-2.5">
+          <div className="flex min-w-0 items-center gap-1 sm:gap-1.5">
             <img
               src={PORTAL_BRAND.logoPath}
               alt="UK Visas & Immigration"
-              className="h-9 w-9 shrink-0 object-contain sm:h-12 sm:w-12"
+              className="h-9 w-9 shrink-0 object-contain sm:h-11 sm:w-11"
             />
             <div className="min-w-0">
-              <div className="truncate text-base font-normal leading-tight tracking-tight text-slate-900 sm:text-[26px]">
+              <div className="truncate text-[15px] font-normal leading-tight tracking-tight text-slate-900 sm:text-[22px]">
                 UK Visas &amp; Immigration
               </div>
             </div>
@@ -191,12 +190,12 @@ export function AuthScreen() {
         </div>
 
         {/* Classic Stepped Blue Architectural Header & Breadcrumb Strip */}
-        <div className="mx-auto w-full max-w-6xl px-2 sm:px-6">
+        <div className="mx-auto w-full max-w-[780px] px-2 sm:px-3">
           {/* Upper stepped double blue line */}
           <svg
             viewBox="0 0 1000 13"
             preserveAspectRatio="none"
-            className="block h-[11px] w-full sm:h-[13px]"
+            className="block h-[10px] w-full sm:h-[12px]"
             aria-hidden="true"
           >
             <path
@@ -210,28 +209,28 @@ export function AuthScreen() {
           </svg>
 
           {/* Main Navy Breadcrumb Band */}
-          <div className="bg-[#12325f] px-2.5 py-1 text-[10px] text-white sm:px-4 sm:py-1.5 sm:text-xs">
-            You are here &gt; Sponsorship management system &gt; Portal log in
+          <div className="bg-[#12325f] px-2.5 py-1 text-[9.5px] text-white sm:px-4 sm:py-1 sm:text-[11px]">
+            You are here &gt; Sponsorship management system &gt; SMS log in
           </div>
 
           {/* Lower stepped left ledge */}
           <svg
             viewBox="0 0 1000 7"
             preserveAspectRatio="none"
-            className="block h-[5px] w-full sm:h-[7px]"
+            className="block h-[5px] w-full sm:h-[6px]"
             aria-hidden="true"
           >
-            <path d="M0,0 H704 L692,7 H0 Z" fill="#12325f" />
+            <path d="M0,0 H732 L722,7 H0 Z" fill="#12325f" />
           </svg>
         </div>
       </header>
 
-      {/* Main 3-Column Portal Layout (Desktop Structure Preserved on Mobile) */}
-      <div className="mx-auto grid w-full max-w-6xl flex-1 grid-cols-12 items-start gap-2 px-2 py-3 sm:gap-5 sm:px-6 sm:py-5 lg:gap-7">
+      {/* Main 3-Column Fixed-Width Portal Layout */}
+      <div className="mx-auto grid w-full max-w-[780px] flex-1 grid-cols-[minmax(0,18fr)_minmax(0,54fr)_minmax(0,28fr)] items-start gap-1.5 px-2 py-2.5 sm:grid-cols-[148px_1fr_175px] sm:gap-3 sm:px-3 sm:py-3.5">
         {/* Left Navigation Column */}
         <nav
           aria-label="Portal links"
-          className="col-span-2 min-w-0 flex flex-col space-y-1.5 text-[10px] sm:space-y-2 sm:text-xs"
+          className="min-w-0 flex flex-col space-y-1.5 pt-0.5 text-[10px] sm:space-y-1.5 sm:text-[12px]"
         >
           {[
             {
@@ -269,8 +268,8 @@ export function AuthScreen() {
         </nav>
 
         {/* Center Guidance + Login Table */}
-        <main className="col-span-7 min-w-0 space-y-1.5 text-[10px] leading-snug text-slate-800 sm:space-y-2.5 sm:text-xs">
-          <h1 className="text-xs font-bold text-[#0f2b56] sm:text-base">
+        <main className="min-w-0 space-y-1.5 text-[10px] leading-[1.35] text-[#222222] sm:space-y-2 sm:text-[12px]">
+          <h1 className="text-[12px] font-bold text-[#0f2b56] sm:text-[15px]">
             SMS log in
           </h1>
 
@@ -322,36 +321,52 @@ export function AuthScreen() {
             being taken against you.
           </p>
 
+          <div className="pt-0.5">
+            <button
+              type="button"
+              onClick={() =>
+                setInfoNotice(
+                  "Password resets are handled by your portal System Administrator."
+                )
+              }
+              className="text-left leading-tight text-[#12325f] underline hover:text-[#0d2446]"
+            >
+              Forgotten your
+              <br />
+              password?
+            </button>
+          </div>
+
           {/* Compact Two-Tone Login Box */}
-          <form onSubmit={handleSubmit} className="max-w-md space-y-2 pt-0.5">
+          <form onSubmit={handleSubmit} className="space-y-2">
             {error && (
               <div
                 role="alert"
-                className="border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-800"
+                className="border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[10.5px] font-medium text-rose-800 sm:text-xs"
               >
                 {error}
               </div>
             )}
 
             {infoNotice && (
-              <div className="border border-[#c9dced] bg-[#eef5fb] px-3 py-1.5 text-xs text-[#12325f]">
+              <div className="border border-[#c9dced] bg-[#eef5fb] px-2.5 py-1.5 text-[10.5px] text-[#12325f] sm:text-xs">
                 {infoNotice}
               </div>
             )}
 
-            <div className="border border-slate-300 bg-[#eceeef]">
-              <div className="border-b border-slate-300 bg-[#d8dbe0] px-2 py-1 text-[11px] font-bold text-[#0f2b56] sm:px-3 sm:text-xs">
-                Portal log in
+            <div className="bg-[#e6e6e6]">
+              <div className="bg-[#d6d6d6] px-2 py-1 text-[10.5px] font-bold text-[#222222] sm:px-2.5 sm:text-[12px]">
+                SMS log in
               </div>
-              <div className="space-y-2 px-2 py-2 sm:px-3 sm:py-2.5">
+              <div className="space-y-1.5 px-2 py-2 sm:px-2.5 sm:py-2">
                 <div className="grid grid-cols-12 items-center gap-1">
                   <label
                     htmlFor="portal-user-id"
-                    className="col-span-4 text-[10px] text-slate-800 sm:text-xs"
+                    className="col-span-5 text-[10px] text-[#222222] sm:text-[12px]"
                   >
                     User ID:
                   </label>
-                  <div className="col-span-8 min-w-0">
+                  <div className="col-span-7 min-w-0">
                     <input
                       id="portal-user-id"
                       type="text"
@@ -359,7 +374,7 @@ export function AuthScreen() {
                       autoComplete="username"
                       value={userId}
                       onChange={(e) => setUserId(e.target.value)}
-                      className="w-full min-w-0 border border-slate-700 bg-white px-1.5 py-1 text-[10.5px] text-slate-900 focus:ring-1 focus:ring-[#12325f] focus:outline-none sm:px-2 sm:text-xs"
+                      className="w-full max-w-[165px] min-w-0 border-[1.5px] border-black bg-white px-1.5 py-0.5 text-[10.5px] text-slate-900 focus:outline-none sm:text-xs"
                     />
                   </div>
                 </div>
@@ -367,37 +382,30 @@ export function AuthScreen() {
                 <div className="grid grid-cols-12 items-center gap-1">
                   <label
                     htmlFor="portal-password"
-                    className="col-span-4 text-[10px] text-slate-800 sm:text-xs"
+                    className="col-span-5 text-[10px] text-[#222222] sm:text-[12px]"
                   >
                     Password:
                   </label>
-                  <div className="col-span-8 flex min-w-0 items-center gap-1 sm:gap-1.5">
+                  <div className="col-span-7 min-w-0">
                     <input
                       id="portal-password"
-                      type={showPassword ? "text" : "password"}
+                      type="password"
                       required
                       autoComplete="current-password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      className="w-full min-w-0 border border-slate-400 bg-white px-1.5 py-1 text-[10.5px] text-slate-900 focus:border-slate-700 focus:ring-1 focus:ring-[#12325f] focus:outline-none sm:px-2 sm:text-xs"
+                      className="w-full max-w-[165px] min-w-0 border border-[#999999] bg-white px-1.5 py-0.5 text-[10.5px] text-slate-900 focus:border-black focus:outline-none sm:text-xs"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      className="shrink-0 border border-slate-400 bg-white px-1.5 py-1 text-[10px] text-slate-700 hover:bg-slate-100 sm:px-2 sm:text-xs"
-                    >
-                      {showPassword ? "Hide" : "Show"}
-                    </button>
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="flex justify-end gap-1">
+            <div className="flex justify-end gap-0.5">
               <button
                 type="submit"
                 disabled={busy}
-                className="bg-[#12325f] px-3 py-1 text-[11px] font-semibold text-white transition hover:bg-[#0d2446] disabled:cursor-not-allowed disabled:opacity-60 sm:px-4 sm:py-1.5 sm:text-xs"
+                className="border border-[#0b2242] bg-[#12325f] px-2.5 py-1 text-[10px] font-bold text-white shadow-[inset_1px_1px_0_rgba(255,255,255,0.3)] transition hover:bg-[#0d2446] disabled:cursor-not-allowed disabled:opacity-60 sm:px-3 sm:py-1 sm:text-[11px]"
               >
                 {busy ? "Logging in..." : "Log in"}
               </button>
@@ -405,7 +413,7 @@ export function AuthScreen() {
                 type="button"
                 onClick={handleCancel}
                 disabled={busy}
-                className="bg-[#12325f] px-3 py-1 text-[11px] font-semibold text-white transition hover:bg-[#0d2446] disabled:opacity-60 sm:px-4 sm:py-1.5 sm:text-xs"
+                className="border border-[#0b2242] bg-[#12325f] px-2.5 py-1 text-[10px] font-bold text-white shadow-[inset_1px_1px_0_rgba(255,255,255,0.3)] transition hover:bg-[#0d2446] disabled:opacity-60 sm:px-3 sm:py-1 sm:text-[11px]"
               >
                 Cancel
               </button>
@@ -414,9 +422,9 @@ export function AuthScreen() {
         </main>
 
         {/* Right SEE ALSO Sidebar */}
-        <aside className="col-span-3 min-w-0 text-[9.5px] leading-tight sm:text-xs">
+        <aside className="min-w-0 text-[9.5px] leading-snug sm:text-[11.5px]">
           <div className="border border-[#c9dced] bg-[#e9f3fa]">
-            <div className="flex items-center justify-between gap-1 border-b border-[#c9dced] bg-gradient-to-b from-[#d8dde4] via-[#eef1f5] to-[#e4e8ee] px-1.5 py-1 font-bold tracking-wide text-[#0f2b56] sm:px-3 sm:py-1.5">
+            <div className="flex items-center justify-between gap-1 border-b border-[#c9dced] bg-gradient-to-b from-[#d8dde4] via-[#eef1f5] to-[#e4e8ee] px-1.5 py-1 font-bold tracking-wide text-[#0f2b56] sm:px-2.5 sm:py-1">
               <span className="truncate">SEE ALSO</span>
               <SeeAlsoInfoIcon />
             </div>
