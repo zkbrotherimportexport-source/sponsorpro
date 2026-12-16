@@ -17,6 +17,73 @@ function resolveSignInIdentifier(raw: string): string {
   return trimmed;
 }
 
+function SkyNavArrowIcon() {
+  return (
+    <svg
+      viewBox="0 0 12 12"
+      className="h-2.5 w-2.5 shrink-0 sm:h-3 sm:w-3"
+      aria-hidden="true"
+    >
+      <path
+        d="M2.2 3.3 L3.4 2.1 L7.5 6.2 L9.2 4.5 L9.4 9.4 L4.5 9.2 L6.2 7.5 Z"
+        fill="#6dbde6"
+      />
+    </svg>
+  );
+}
+
+function SeeAlsoInfoIcon() {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      className="h-3.5 w-3.5 shrink-0 sm:h-[18px] sm:w-[18px]"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="see-also-bg" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#6252b2" />
+          <stop offset="50%" stopColor="#2c67c2" />
+          <stop offset="100%" stopColor="#103f8a" />
+        </linearGradient>
+      </defs>
+      <rect
+        x="0.75"
+        y="0.75"
+        width="18.5"
+        height="18.5"
+        rx="3"
+        fill="url(#see-also-bg)"
+        stroke="#4f3590"
+        strokeWidth="1.2"
+      />
+      <rect
+        x="2.2"
+        y="2.2"
+        width="15.6"
+        height="15.6"
+        rx="2"
+        fill="none"
+        stroke="#9ee2ff"
+        strokeWidth="1"
+        strokeOpacity="0.85"
+      />
+      <rect
+        x="4.2"
+        y="4.5"
+        width="6.4"
+        height="10.5"
+        rx="0.9"
+        fill="none"
+        stroke="#bae6fd"
+        strokeWidth="1.15"
+      />
+      <path d="M5.8 7.6 H9 M5.8 11.4 H9" stroke="#bae6fd" strokeWidth="1.15" />
+      <rect x="13.2" y="4.5" width="2.2" height="7.4" rx="0.8" fill="#bae6fd" />
+      <rect x="13.2" y="13.1" width="2.2" height="2" rx="0.8" fill="#bae6fd" />
+    </svg>
+  );
+}
+
 export function AuthScreen() {
   const { signIn } = useAuth();
   const [userId, setUserId] = useState("Info@zkbrothers");
@@ -118,41 +185,39 @@ export function AuthScreen() {
           aria-label="Portal links"
           className="col-span-2 min-w-0 flex flex-col space-y-1.5 text-[10px] sm:space-y-2 sm:text-xs"
         >
-          <button
-            type="button"
-            onClick={() =>
-              setInfoNotice(
-                `${ZK_BRAND.legalEntity} (${ZK_BRAND.website}) — Visa, CoS Allocation & Workforce Compliance Suite.`
-              )
-            }
-            className="flex items-center gap-1 text-left whitespace-nowrap text-slate-700 hover:text-[#12325f] hover:underline sm:gap-1.5"
-          >
-            <span className="font-bold text-[#3b6ca8]">&#8600;</span>
-            <span>Home</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setInfoNotice(null);
-              document.getElementById("portal-user-id")?.focus();
-            }}
-            className="flex items-center gap-1 text-left font-semibold whitespace-nowrap text-[#12325f] hover:underline sm:gap-1.5"
-          >
-            <span className="font-bold text-[#3b6ca8]">&#8600;</span>
-            <span>Log in</span>
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              setInfoNotice(
-                `Contact ZK Brothers Support: ${ZK_BRAND.email} · ${ZK_BRAND.phone}`
-              )
-            }
-            className="flex items-center gap-1 text-left whitespace-nowrap text-slate-700 hover:text-[#12325f] hover:underline sm:gap-1.5"
-          >
-            <span className="font-bold text-[#3b6ca8]">&#8600;</span>
-            <span>Contact</span>
-          </button>
+          {[
+            {
+              label: "Home",
+              onClick: () =>
+                setInfoNotice(
+                  `${ZK_BRAND.legalEntity} (${ZK_BRAND.website}) — Visa, CoS Allocation & Workforce Compliance Suite.`
+                ),
+            },
+            {
+              label: "Log in",
+              onClick: () => {
+                setInfoNotice(null);
+                document.getElementById("portal-user-id")?.focus();
+              },
+            },
+            {
+              label: "Contact",
+              onClick: () =>
+                setInfoNotice(
+                  `Contact ZK Brothers Support: ${ZK_BRAND.email} · ${ZK_BRAND.phone}`
+                ),
+            },
+          ].map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              onClick={item.onClick}
+              className="flex items-center gap-1 text-left font-normal whitespace-nowrap text-[#1e3c6e] hover:underline sm:gap-1.5"
+            >
+              <SkyNavArrowIcon />
+              <span>{item.label}</span>
+            </button>
+          ))}
         </nav>
 
         {/* Center Guidance + Login Table */}
@@ -247,7 +312,7 @@ export function AuthScreen() {
                       className="w-full min-w-0 border border-slate-700 bg-white px-1.5 py-1 text-[10.5px] text-slate-900 focus:ring-1 focus:ring-[#12325f] focus:outline-none sm:px-2 sm:text-xs"
                     />
                     {usesAlias && (
-                      <div className="mt-0.5 truncate text-[9.5px] text-slate-600 sm:text-[11px]">
+                      <div className="mt-0.5 break-all text-[9.5px] leading-tight text-slate-600 sm:text-[11px]">
                         Maps to{" "}
                         <span className="font-mono text-slate-800">
                           {resolvedEmail.toLowerCase()}
@@ -309,14 +374,12 @@ export function AuthScreen() {
 
         {/* Right SEE ALSO Sidebar */}
         <aside className="col-span-3 min-w-0 text-[9.5px] leading-tight sm:text-xs">
-          <div className="border border-[#c9dced] bg-[#eef5fb]">
-            <div className="flex items-center justify-between gap-1 bg-[#d5e5f2] px-1.5 py-1 font-bold text-slate-900 sm:px-3 sm:py-1.5">
+          <div className="border border-[#c9dced] bg-[#e9f3fa]">
+            <div className="flex items-center justify-between gap-1 border-b border-[#c9dced] bg-gradient-to-b from-[#d8dde4] via-[#eef1f5] to-[#e4e8ee] px-1.5 py-1 font-bold tracking-wide text-[#0f2b56] sm:px-3 sm:py-1.5">
               <span className="truncate">SEE ALSO</span>
-              <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-xs bg-[#12325f] text-[9px] font-bold text-white sm:h-4 sm:w-4 sm:text-[11px]">
-                i
-              </span>
+              <SeeAlsoInfoIcon />
             </div>
-            <ul className="divide-y divide-[#dce8f3] text-[#12325f]">
+            <ul className="divide-y divide-[#d4e5f3] text-[#1c4375]">
               <li>
                 <button
                   type="button"
