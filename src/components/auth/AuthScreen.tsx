@@ -141,7 +141,7 @@ export function AuthScreen() {
     <div className="flex min-h-dvh flex-col overflow-x-hidden bg-white text-slate-900">
       {/* Top Brand Header */}
       <header className="w-full bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-2.5 py-2 sm:gap-3 sm:px-6 sm:py-2.5">
+        <div className="mx-auto flex max-w-6xl items-center px-2.5 py-2 sm:px-6 sm:py-2.5">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <div className="h-7 w-1 shrink-0 bg-[#12325f] sm:h-9" aria-hidden="true" />
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white p-0.5 sm:h-9 sm:w-9">
@@ -155,19 +155,8 @@ export function AuthScreen() {
               <div className="truncate text-sm font-semibold leading-tight tracking-tight text-slate-900 sm:text-xl">
                 {ZK_BRAND.companyName} &middot; {ZK_BRAND.appName}
               </div>
-              <div className="truncate text-[9.5px] text-slate-500 sm:text-[11px]">
-                {ZK_BRAND.tagline}
-              </div>
             </div>
           </div>
-          <a
-            href={ZK_BRAND.website}
-            target="_blank"
-            rel="noreferrer"
-            className="shrink-0 text-[10px] font-medium text-slate-600 hover:text-[#12325f] hover:underline sm:text-xs"
-          >
-            {ZK_BRAND.website}
-          </a>
         </div>
 
         {/* Classic Navy Breadcrumb Strip with Gold Trim */}
