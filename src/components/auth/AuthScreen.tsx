@@ -372,7 +372,6 @@ export function AuthScreen() {
                       autoComplete="current-password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Password"
                       className="w-full min-w-0 border border-slate-400 bg-white px-1.5 py-1 text-[10.5px] text-slate-900 focus:border-slate-700 focus:ring-1 focus:ring-[#12325f] focus:outline-none sm:px-2 sm:text-xs"
                     />
                     <button
