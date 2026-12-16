@@ -159,17 +159,14 @@ export function AuthScreen() {
       <header className="w-full bg-white">
         <div className="mx-auto flex max-w-6xl items-center px-2.5 py-2 sm:px-6 sm:py-2.5">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-            <div className="h-7 w-1 shrink-0 bg-[#12325f] sm:h-9" aria-hidden="true" />
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white p-0.5 sm:h-9 sm:w-9">
-              <img
-                src={ZK_BRAND.logoPath}
-                alt="ZK Brothers"
-                className="h-full w-full object-contain"
-              />
-            </div>
+            <img
+              src={ZK_BRAND.logoPath}
+              alt="ZK Brothers"
+              className="h-9 w-9 shrink-0 object-contain sm:h-12 sm:w-12"
+            />
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold leading-tight tracking-tight text-slate-900 sm:text-xl">
-                UK Brothers &middot; {ZK_BRAND.appName}
+                UK Brothers &middot; Sponsorship
               </div>
             </div>
           </div>
@@ -178,7 +175,7 @@ export function AuthScreen() {
         {/* Classic Navy Breadcrumb Strip with Gold Trim */}
         <div className="border-t-2 border-[#d4af37] bg-[#12325f] text-white">
           <div className="mx-auto max-w-6xl px-2.5 py-1 text-[10px] sm:px-6 sm:py-1.5 sm:text-xs">
-            You are here &gt; SponsorPro management system &gt; Portal log in
+            You are here &gt; Sponsorship management system &gt; Portal log in
           </div>
         </div>
       </header>
@@ -228,33 +225,33 @@ export function AuthScreen() {
         {/* Center Guidance + Login Table */}
         <main className="col-span-7 min-w-0 space-y-1.5 text-[10px] leading-snug text-slate-800 sm:space-y-2.5 sm:text-xs">
           <h1 className="text-xs font-bold text-[#0f2b56] sm:text-base">
-            SponsorPro log in
+            Sponsorship log in
           </h1>
 
           <p>
             You must hold an authorised ZK Brothers compliance account to log into
-            SponsorPro.
+            Sponsorship.
           </p>
 
           <p>
             If you do not have an active account or need role permissions updated,
-            please contact your{" "}
+            please submit an{" "}
             <button
               type="button"
               onClick={() =>
                 setInfoNotice(
-                  `Accounts are provisioned by the SponsorPro Administrator (${ZK_BRAND.email}).`
+                  `Accounts are provisioned through the administrator application process (${ZK_BRAND.email}).`
                 )
               }
               className="text-[#12325f] underline hover:text-[#0d2446]"
             >
-              SponsorPro Administrator
+              application
             </button>
             .
           </p>
 
           <p>
-            To log into SponsorPro, enter your User ID and password. You{" "}
+            To log into Sponsorship, enter your User ID and password. You{" "}
             <strong className="font-bold text-[#0f2b56]">MUST</strong> be an appointed Admin, Manager, or Staff member to
             access worker records, Certificates of Sponsorship, and alert logs. Misuse
             of account credentials is audited automatically.
@@ -268,11 +265,11 @@ export function AuthScreen() {
 
           <p>
             You must have JavaScript enabled in your browser to use real-time sync,
-            document previews, and report downloads in SponsorPro.
+            document previews, and report downloads in Sponsorship.
           </p>
 
           <p className="font-bold text-[#0f2b56]">
-            You must never share your SponsorPro User ID and/or password with another
+            You must never share your Sponsorship User ID and/or password with another
             person. Keep login details strictly confidential.
           </p>
 
@@ -390,13 +387,13 @@ export function AuthScreen() {
                   type="button"
                   onClick={() =>
                     setInfoNotice(
-                      "SponsorPro includes Worker Directory, CoS Quotas, Visa Applications, Document Vault, Reports (PDF/Excel), and automated 90/60/30/7-day expiry alerts."
+                      "Sponsorship includes Worker Directory, CoS Quotas, Visa Applications, Document Vault, Reports (PDF/Excel), and automated 90/60/30/7-day expiry alerts."
                     )
                   }
                   className="flex w-full items-start gap-1 px-1.5 py-1.5 text-left hover:bg-[#e3eff9] sm:gap-1.5 sm:px-3 sm:py-2"
                 >
                   <span className="shrink-0 text-[#3b6ca8]">&gt;</span>
-                  <span className="min-w-0 break-words">SponsorPro Guidance &amp; User Guides</span>
+                  <span className="min-w-0 break-words">Sponsorship Guidance &amp; User Guides</span>
                 </button>
               </li>
               <li>
