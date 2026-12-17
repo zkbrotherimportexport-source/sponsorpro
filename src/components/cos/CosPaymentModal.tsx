@@ -1,41 +1,49 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   CheckCircle2,
   CreditCard,
   Download,
+  ExternalLink,
+  FileCheck2,
+  Info,
   Lock,
   Receipt,
   RefreshCw,
+  ShieldCheck,
+  Upload,
+  XCircle,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
 import { Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/Badge";
 import {
-  calculateCosFeeBreakdown,
-  COS_FEE_GBM_GBP,
-  COS_FEE_TIERS,
-  COS_PAYMENT_METHODS,
-  COS_PAYMENT_STATUSES,
-  COS_PRIORITY_FEE_GBP,
-  COS_SPONSOR_SIZES,
+  calculateDynamicCosFees,
+  computeOutstandingBalance,
   generateCosPaymentReference,
+  normalizeCosPaymentConfig,
   resolveCosPayment,
   sanitizeCardLast4,
 } from "@/lib/cos-payment";
+import { uploadToCloudinary, validateDocumentFile } from "@/lib/cloudinary/client";
 import { exportReportToPdf } from "@/lib/exports/pdf";
-import { recordCosPayment } from "@/lib/firebase/firestore-service";
-import { cosPaymentSchema } from "@/lib/schemas";
-import { formatCurrencyGbp, formatDateTime, getFriendlyErrorMessage } from "@/lib/utils";
-import type {
-  CosAllocation,
-  CosFeeTier,
-  CosPaymentMethod,
-  CosPaymentStatus,
-  CosSponsorSize,
-} from "@/types";
+import {
+  submitCosPaymentSubmission,
+  verifyCosPaymentTransaction,
+} from "@/lib/firebase/firestore-service";
+import {
+  cosPaymentSubmissionSchema,
+  cosVerificationDecisionSchema,
+} from "@/lib/schemas";
+import {
+  formatCurrencyGbp,
+  formatDateTime,
+  getFriendlyErrorMessage,
+} from "@/lib/utils";
+import type { CosAllocation, CosPaymentTransaction } from "@/types";
 
 interface CosPaymentModalProps {
   open: boolean;
@@ -50,142 +58,352 @@ export function CosPaymentModal({
   onClose,
   onSuccess,
 }: CosPaymentModalProps) {
-  const { actor, permissions, permissionError } = useAuth();
-  const { orgSettings, syncError } = useData();
+  const { actor, permissions, permissionError, getIdToken } = useAuth();
+  const {
+    cosPaymentConfig,
+    cosTransactions,
+    integrationSettings,
+    orgSettings,
+    syncError,
+  } = useData();
 
-  const [paymentStatus, setPaymentStatus] = useState<CosPaymentStatus>("Paid");
-  const [feeTier, setFeeTier] = useState<CosFeeTier>("Worker / GBM (£525)");
-  const [customCosFeeGbp, setCustomCosFeeGbp] = useState<string>(String(COS_FEE_GBM_GBP));
-  const [sponsorSize, setSponsorSize] = useState<CosSponsorSize>("Small / Charitable");
-  const [iscDurationYears, setIscDurationYears] = useState<number>(1);
-  const [iscExempt, setIscExempt] = useState<boolean>(false);
-  const [priorityService, setPriorityService] = useState<boolean>(false);
-  const [paymentMethod, setPaymentMethod] = useState<CosPaymentMethod | "">("GOV.UK Pay (Card)");
+  const normalizedConfig = useMemo(
+    () => normalizeCosPaymentConfig(cosPaymentConfig),
+    [cosPaymentConfig]
+  );
+
+  const activeMethods = useMemo(
+    () => normalizedConfig.paymentMethods.filter((m) => m.active),
+    [normalizedConfig]
+  );
+
+  const optionalFeeItems = useMemo(
+    () =>
+      normalizedConfig.feeItems.filter(
+        (f) =>
+          f.active &&
+          f.optional &&
+          (!cos || f.appliesToCosType === "All" || f.appliesToCosType === cos.cosType)
+      ),
+    [normalizedConfig, cos]
+  );
+
+  // Submission & fee form state
+  const [durationYears, setDurationYears] = useState<number>(1);
+  const [selectedFeeIds, setSelectedFeeIds] = useState<string[]>([]);
+  const [paymentMethodId, setPaymentMethodId] = useState<string>("");
   const [paymentReference, setPaymentReference] = useState<string>("");
   const [payerName, setPayerName] = useState<string>("");
   const [cardLast4, setCardLast4] = useState<string>("");
-  const [paymentNotes, setPaymentNotes] = useState<string>("");
-  const [issueOnPayment, setIssueOnPayment] = useState<boolean>(true);
-  const [editingPaidRecord, setEditingPaidRecord] = useState<boolean>(false);
+  const [submissionNote, setSubmissionNote] = useState<string>("");
 
-  const [saving, setSaving] = useState(false);
-  const [downloadingReceipt, setDownloadingReceipt] = useState(false);
+  // Proof of payment state
+  const [proofUrl, setProofUrl] = useState<string>("");
+  const [proofFileName, setProofFileName] = useState<string>("");
+  const [proofPublicId, setProofPublicId] = useState<string>("");
+  const [uploadingProof, setUploadingProof] = useState<boolean>(false);
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Admin verification state
+  const [verificationConfirmed, setVerificationConfirmed] = useState<boolean>(false);
+  const [verificationNote, setVerificationNote] = useState<string>("");
+  const [rejectionReason, setRejectionReason] = useState<string>("");
+  const [issueOnPayment, setIssueOnPayment] = useState<boolean>(true);
+
+  const [saving, setSaving] = useState<boolean>(false);
+  const [verifying, setVerifying] = useState<boolean>(false);
+  const [downloadingReceipt, setDownloadingReceipt] = useState<boolean>(false);
   const [formErr, setFormErr] = useState<string | null>(null);
 
   useEffect(() => {
     if (!cos || !open) return;
-    const resolved = resolveCosPayment(cos);
+    const resolved = resolveCosPayment(cos, normalizedConfig);
     setFormErr(null);
-    setFeeTier(resolved.feeTier);
-    setCustomCosFeeGbp(String(resolved.cosFeeGbp));
-    setSponsorSize(resolved.sponsorSize);
-    setIscDurationYears(resolved.iscDurationYears || 1);
-    setIscExempt(resolved.iscExempt);
-    setPriorityService(resolved.priorityService);
-    setPaymentMethod(resolved.paymentMethod || "GOV.UK Pay (Card)");
+
+    const matchedMethod =
+      activeMethods.find((m) => m.id === resolved.paymentMethodId) ||
+      activeMethods.find((m) => m.name === resolved.paymentMethod) ||
+      activeMethods[0];
+
+    setDurationYears(resolved.iscDurationYears || 1);
+    setSelectedFeeIds(resolved.selectedFeeIds || []);
+    setPaymentMethodId(matchedMethod?.id || "");
     setPaymentReference(
-      resolved.paymentReference || generateCosPaymentReference(cos.cosNumber)
+      resolved.paymentReference ||
+        generateCosPaymentReference(
+          cos.cosNumber,
+          undefined,
+          matchedMethod?.referencePrefix || "PAY"
+        )
     );
     setPayerName(resolved.payerName || actor?.name || "");
     setCardLast4(resolved.cardLast4 || "");
-    setPaymentNotes(resolved.paymentNotes || "");
+    setSubmissionNote(resolved.paymentNotes || "");
+    setProofUrl(resolved.proofUrl || "");
+    setProofFileName(resolved.proofFileName || "");
+    setProofPublicId(cos.proofPublicId || "");
+    setVerificationConfirmed(false);
+    setVerificationNote(resolved.verificationNote || "");
+    setRejectionReason(resolved.rejectionReason || "");
     setIssueOnPayment(cos.status === "Draft" || cos.status === "Available");
+  }, [cos, open, actor?.name, normalizedConfig, activeMethods]);
 
-    if (resolved.paymentStatus === "Paid" || resolved.paymentStatus === "Waived") {
-      setPaymentStatus(resolved.paymentStatus);
-      setEditingPaidRecord(false);
-    } else {
-      setPaymentStatus("Paid");
-      setEditingPaidRecord(true);
-    }
-  }, [cos, open, actor?.name]);
-
-  const breakdown = useMemo(
-    () =>
-      calculateCosFeeBreakdown({
-        feeTier,
-        customCosFeeGbp: Number(customCosFeeGbp),
-        sponsorSize,
-        durationYears: iscDurationYears,
-        iscExempt,
-        priorityService,
-      }),
-    [feeTier, customCosFeeGbp, sponsorSize, iscDurationYears, iscExempt, priorityService]
+  const selectedMethod = useMemo(
+    () => activeMethods.find((m) => m.id === paymentMethodId) || activeMethods[0] || null,
+    [activeMethods, paymentMethodId]
   );
 
-  if (!cos) return null;
+  const resolvedCurrent = useMemo(
+    () => (cos ? resolveCosPayment(cos, normalizedConfig) : null),
+    [cos, normalizedConfig]
+  );
 
-  const resolvedCurrent = resolveCosPayment(cos);
-  const showReceiptView =
-    !permissions.canManageCos ||
-    (!editingPaidRecord &&
-      (resolvedCurrent.paymentStatus === "Paid" ||
-        resolvedCurrent.paymentStatus === "Waived"));
+  const feeCalculation = useMemo(() => {
+    if (!cos) {
+      return calculateDynamicCosFees(normalizedConfig, {
+        cosType: "Defined",
+        durationYears: 1,
+        selectedOptionalFeeIds: [],
+      });
+    }
+    return calculateDynamicCosFees(normalizedConfig, {
+      cosType: cos.cosType,
+      durationYears,
+      selectedOptionalFeeIds: selectedFeeIds,
+      amountPaidGbp: resolvedCurrent?.amountPaidGbp || 0,
+      paymentStatus: resolvedCurrent?.paymentStatus || "Pending",
+    });
+  }, [cos, normalizedConfig, durationYears, selectedFeeIds, resolvedCurrent]);
 
-  const isCardMethod =
-    paymentMethod === "GOV.UK Pay (Card)" || paymentMethod === "Corporate Card";
+  const cosHistory = useMemo<CosPaymentTransaction[]>(() => {
+    if (!cos) return [];
+    return cosTransactions.filter(
+      (t) => t.cosId === cos.id || t.cosNumber === cos.cosNumber
+    );
+  }, [cos, cosTransactions]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const latestTx = cosHistory[0] || null;
+
+  if (!cos || !resolvedCurrent) return null;
+
+  const isCardMethod = selectedMethod?.methodType === "Card Payment";
+  const effectiveOutstanding =
+    resolvedCurrent.paymentStatus === "Paid" &&
+    resolvedCurrent.totalAmountGbp === feeCalculation.totalPayableGbp
+      ? resolvedCurrent.outstandingBalanceGbp
+      : computeOutstandingBalance(
+          feeCalculation.totalPayableGbp,
+          resolvedCurrent.paymentStatus === "Paid"
+            ? resolvedCurrent.amountPaidGbp
+            : 0,
+          resolvedCurrent.paymentStatus
+        );
+
+  const toggleOptionalFee = (feeId: string) => {
+    setSelectedFeeIds((prev) =>
+      prev.includes(feeId) ? prev.filter((x) => x !== feeId) : [...prev, feeId]
+    );
+  };
+
+  const handleMethodChange = (nextId: string) => {
+    setPaymentMethodId(nextId);
+    const nextMethod = activeMethods.find((m) => m.id === nextId);
+    if (nextMethod && (!paymentReference || /^(BACS|CARD|ACCT|PAY)-/.test(paymentReference))) {
+      setPaymentReference(
+        generateCosPaymentReference(cos.cosNumber, undefined, nextMethod.referencePrefix)
+      );
+    }
+  };
+
+  const handleProofFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFormErr(null);
+
+    const validationErr = validateDocumentFile(file);
+    if (validationErr) {
+      setFormErr(validationErr);
+      e.target.value = "";
+      return;
+    }
+
+    if (!integrationSettings.cloudinaryCloudName?.trim()) {
+      setFormErr(
+        "File upload storage is not configured yet in Settings → System Config. You can paste a verified receipt HTTPS link below instead."
+      );
+      e.target.value = "";
+      return;
+    }
+
+    setUploadingProof(true);
+    setUploadProgress(15);
+    try {
+      const token = await getIdToken();
+      const uploaded = await uploadToCloudinary({
+        file,
+        cloudName: integrationSettings.cloudinaryCloudName,
+        uploadPreset: integrationSettings.cloudinaryUploadPreset,
+        folder: `${integrationSettings.cloudinaryFolder || "sponsorpro/documents"}/cos-proofs`,
+        authToken: token ?? undefined,
+        onProgress: (pct) => setUploadProgress(pct),
+      });
+      setProofUrl(uploaded.secureUrl);
+      setProofFileName(file.name);
+      setProofPublicId(uploaded.publicId);
+    } catch (err) {
+      setFormErr(getFriendlyErrorMessage(err, "Failed to upload payment proof."));
+    } finally {
+      setUploadingProof(false);
+      setUploadProgress(0);
+      e.target.value = "";
+    }
+  };
+
+  const handleSubmitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormErr(null);
+
     if (!actor) {
       setFormErr(
-        permissionError || syncError || "Account sync is required before recording payment."
+        permissionError ||
+          syncError ||
+          "Account sync is required before submitting payment details."
       );
       return;
     }
-    if (!permissions.canManageCos) {
-      setFormErr("Only Managers or Administrators can process or update CoS payments.");
+    if (!selectedMethod) {
+      setFormErr("No active payment method is configured. Ask an Administrator to configure payment methods in Settings.");
+      return;
+    }
+    if (selectedMethod.requiresProof && !proofUrl.trim()) {
+      setFormErr(
+        `${selectedMethod.name} requires uploading a payment receipt or providing a verified proof URL before submission.`
+      );
       return;
     }
 
-    const parsed = cosPaymentSchema.safeParse({
-      paymentStatus,
-      feeTier,
-      sponsorSize,
-      iscDurationYears: breakdown.iscDurationYears,
-      iscExempt: breakdown.iscExempt,
-      priorityService: breakdown.priorityService,
-      cosFeeGbp: breakdown.cosFeeGbp,
-      iscFeeGbp: breakdown.iscFeeGbp,
-      priorityFeeGbp: breakdown.priorityFeeGbp,
-      paymentAmountGbp:
-        paymentStatus === "Waived" ? 0 : breakdown.totalAmountGbp,
-      paymentMethod: paymentStatus === "Waived" ? "" : paymentMethod,
-      paymentReference:
-        paymentStatus === "Waived"
-          ? paymentReference || `WAIVED-${cos.cosNumber}`
-          : paymentReference,
+    const parsed = cosPaymentSubmissionSchema.safeParse({
+      paymentMethodId: selectedMethod.id,
+      paymentMethodName: selectedMethod.name,
+      paymentReference,
       payerName,
       cardLast4: isCardMethod ? sanitizeCardLast4(cardLast4) : "",
-      paymentNotes,
+      proofUrl: proofUrl.trim(),
+      proofFileName: proofFileName.trim() || (proofUrl.trim() ? "payment-receipt" : ""),
+      submissionNote,
     });
 
     if (!parsed.success) {
-      setFormErr(parsed.error.issues[0]?.message || "Check payment fields.");
+      setFormErr(parsed.error.issues[0]?.message || "Check payment submission fields.");
       return;
     }
 
     setSaving(true);
     try {
-      const result = await recordCosPayment(
-        cos.id,
-        parsed.data,
-        { issueOnPayment },
+      const res = await submitCosPaymentSubmission(
+        {
+          cosId: cos.id,
+          cosNumber: cos.cosNumber,
+          workerId: cos.workerId,
+          workerName: cos.workerName,
+          paymentMethodId: parsed.data.paymentMethodId,
+          paymentMethodName: parsed.data.paymentMethodName,
+          paymentReference: parsed.data.paymentReference,
+          payerName: parsed.data.payerName,
+          cardLast4: parsed.data.cardLast4,
+          proofUrl: parsed.data.proofUrl,
+          proofFileName: parsed.data.proofFileName,
+          proofPublicId,
+          feeLineItems: feeCalculation.lineItems,
+          selectedFeeIds,
+          durationYears,
+          totalPayableGbp: feeCalculation.totalPayableGbp,
+          submissionNote: parsed.data.submissionNote,
+        },
         actor
       );
-      const statusMsg =
-        result.nextStatus !== cos.status
-          ? ` and CoS status updated to ${result.nextStatus}`
-          : "";
       onSuccess(
-        `Payment ${parsed.data.paymentStatus} (${formatCurrencyGbp(parsed.data.paymentAmountGbp)}) recorded for ${cos.cosNumber}${statusMsg}.`
+        `Payment submission ${res.receiptNumber} recorded as Pending (${proofUrl.trim() ? "Proof Pending Review" : "Awaiting Verification"}).`
       );
       onClose();
     } catch (err) {
-      setFormErr(getFriendlyErrorMessage(err, "Failed to record CoS payment."));
+      setFormErr(getFriendlyErrorMessage(err, "Failed to submit payment details."));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleAdminDecision = async (
+    decision: "Paid" | "Failed" | "Refunded"
+  ) => {
+    setFormErr(null);
+    if (!actor) {
+      setFormErr(
+        permissionError ||
+          syncError ||
+          "Account sync is required before verifying payments."
+      );
+      return;
+    }
+    if (!permissions.canVerifyCosPayments) {
+      setFormErr("Only an Administrator can verify payment proofs or mark payments Paid, Failed, or Refunded.");
+      return;
+    }
+
+    const parsed = cosVerificationDecisionSchema.safeParse({
+      decision,
+      verificationConfirmed,
+      verificationNote,
+      rejectionReason,
+      issueOnPayment,
+    });
+
+    if (!parsed.success) {
+      setFormErr(parsed.error.issues[0]?.message || "Check verification details.");
+      return;
+    }
+
+    setVerifying(true);
+    try {
+      const result = await verifyCosPaymentTransaction(
+        {
+          cosId: cos.id,
+          cosNumber: cos.cosNumber,
+          transactionId: latestTx?.id || cos.latestTransactionId,
+          decision: parsed.data.decision,
+          verificationConfirmed: parsed.data.verificationConfirmed,
+          verificationNote: parsed.data.verificationNote,
+          rejectionReason: parsed.data.rejectionReason,
+          requiresProof: Boolean(selectedMethod?.requiresProof),
+          issueOnPayment,
+          paymentMethodId: selectedMethod?.id || resolvedCurrent.paymentMethodId,
+          paymentMethodName: selectedMethod?.name || resolvedCurrent.paymentMethod,
+          paymentReference: paymentReference || resolvedCurrent.paymentReference,
+          payerName: payerName || resolvedCurrent.payerName,
+          cardLast4: isCardMethod ? sanitizeCardLast4(cardLast4) : "",
+          proofUrl: proofUrl.trim() || resolvedCurrent.proofUrl,
+          proofFileName: proofFileName.trim() || resolvedCurrent.proofFileName,
+          proofPublicId,
+          feeLineItems: feeCalculation.lineItems,
+          selectedFeeIds,
+          durationYears,
+          totalPayableGbp: feeCalculation.totalPayableGbp,
+        },
+        actor
+      );
+      const statusMsg =
+        result.nextCosStatus && result.nextCosStatus !== cos.status
+          ? ` CoS status updated to ${result.nextCosStatus}.`
+          : "";
+      onSuccess(
+        `CoS ${cos.cosNumber} marked ${decision} (Receipt ${result.receiptNumber}).${statusMsg}`
+      );
+      onClose();
+    } catch (err) {
+      setFormErr(getFriendlyErrorMessage(err, "Failed to save verification decision."));
+    } finally {
+      setVerifying(false);
     }
   };
 
@@ -193,60 +411,75 @@ export function CosPaymentModal({
     setFormErr(null);
     if (!actor) {
       setFormErr(
-        permissionError || syncError || "Account sync is required before exporting receipt."
+        permissionError || syncError || "Account sync is required before exporting receipts."
       );
       return;
     }
     setDownloadingReceipt(true);
     try {
-      const summary = showReceiptView ? resolvedCurrent : {
-        ...resolvedCurrent,
-        ...breakdown,
-        paymentStatus,
-        paymentMethod,
-        paymentReference,
-        payerName,
-        cardLast4,
-      };
+      const activeItems =
+        resolvedCurrent.feeLineItems.length > 0 &&
+        resolvedCurrent.paymentStatus === "Paid"
+          ? resolvedCurrent.feeLineItems
+          : feeCalculation.lineItems;
+
+      const receiptNum =
+        latestTx?.receiptNumber ||
+        resolvedCurrent.receiptNumber ||
+        `RCPT-${cos.cosNumber}`;
+
+      const rows: (string | number)[][] = activeItems.map((item) => [
+        item.name,
+        `${item.category}${item.perYear ? ` (${item.quantity} yr)` : ""}${item.optional ? " · Optional" : ""}`,
+        formatCurrencyGbp(item.unitAmountGbp),
+        item.quantity,
+        formatCurrencyGbp(item.totalGbp),
+      ]);
+
+      rows.push([
+        "Settlement Summary",
+        `${selectedMethod?.name || resolvedCurrent.paymentMethod || "Manual"} · Ref: ${paymentReference || resolvedCurrent.paymentReference || "Pending"} · Verification: ${resolvedCurrent.proofStatus}`,
+        "—",
+        "—",
+        formatCurrencyGbp(feeCalculation.totalPayableGbp),
+      ]);
+
+      if (resolvedCurrent.verifiedByName) {
+        rows.push([
+          "Verified By",
+          `${resolvedCurrent.verifiedByName}${resolvedCurrent.verifiedAt ? ` (${formatDateTime(resolvedCurrent.verifiedAt)})` : ""}`,
+          "—",
+          "—",
+          resolvedCurrent.paymentStatus,
+        ]);
+      }
+
       await exportReportToPdf({
-        title: `CoS Payment Receipt · ${cos.cosNumber}`,
-        subtitle: `Sponsor Licence ${orgSettings.sponsorLicenceNumber} · ${cos.workerName || "Unassigned Worker"} (${cos.jobTitle})`,
+        title: `CoS Payment Receipt · ${receiptNum}`,
+        subtitle: `${orgSettings.companyName} (Licence ${orgSettings.sponsorLicenceNumber}) · CoS ${cos.cosNumber} · ${cos.workerName || "Unassigned"} · ${normalizedConfig.receiptIssuerNote}`,
         generatedBy: `${actor.name} (${actor.role})`,
         summaryCards: [
-          { label: "CoS Reference", value: cos.cosNumber },
-          { label: "Payment Status", value: summary.paymentStatus },
-          { label: "Total Fee", value: formatCurrencyGbp(summary.totalAmountGbp) },
-          { label: "Payment Ref", value: summary.paymentReference || "Pending" },
+          { label: "Receipt #", value: receiptNum },
+          { label: "Payment Status", value: resolvedCurrent.paymentStatus },
+          {
+            label: "Total Payable",
+            value: formatCurrencyGbp(feeCalculation.totalPayableGbp),
+          },
+          {
+            label: "Amount Paid",
+            value: formatCurrencyGbp(resolvedCurrent.amountPaidGbp),
+          },
+          {
+            label: "Outstanding",
+            value: formatCurrencyGbp(effectiveOutstanding),
+          },
         ],
-        columns: ["Fee Item", "Details", "Amount (GBP)"],
-        rows: [
-          [
-            "Certificate of Sponsorship Fee",
-            `${summary.feeTier} · ${cos.cosType} CoS`,
-            formatCurrencyGbp(summary.cosFeeGbp),
-          ],
-          [
-            "Immigration Skills Charge (ISC)",
-            summary.iscExempt
-              ? "Exempt / Zero-rated"
-              : `${summary.sponsorSize} · ${summary.iscDurationYears} yr(s)`,
-            formatCurrencyGbp(summary.iscFeeGbp),
-          ],
-          [
-            "Priority Allocation Service",
-            summary.priorityService ? "Priority processing selected" : "Standard service",
-            formatCurrencyGbp(summary.priorityFeeGbp),
-          ],
-          [
-            "Settlement Details",
-            `${summary.paymentMethod || "N/A"}${summary.cardLast4 ? ` (···· ${summary.cardLast4})` : ""}${summary.paidAt ? ` · Paid ${formatDateTime(summary.paidAt)}` : ""}`,
-            formatCurrencyGbp(summary.totalAmountGbp),
-          ],
-        ],
-        fileName: `cos-payment-receipt-${cos.cosNumber}.pdf`,
+        columns: ["Fee Item", "Details", "Unit (GBP)", "Qty", "Subtotal (GBP)"],
+        rows,
+        fileName: `cos-receipt-${cos.cosNumber}-${receiptNum}.pdf`,
       });
     } catch (err) {
-      setFormErr(getFriendlyErrorMessage(err, "Failed to download receipt PDF."));
+      setFormErr(getFriendlyErrorMessage(err, "Failed to generate PDF receipt."));
     } finally {
       setDownloadingReceipt(false);
     }
@@ -256,13 +489,9 @@ export function CosPaymentModal({
     <Modal
       open={open}
       onClose={onClose}
-      size="lg"
-      title={
-        showReceiptView
-          ? `CoS Fee Breakdown & Receipt · ${cos.cosNumber}`
-          : `CoS Issuance Payment · ${cos.cosNumber}`
-      }
-      subtitle="Calculate UKVI CoS & Immigration Skills Charge (ISC) fees, record settlement, and issue CoS"
+      size="xl"
+      title={`CoS Fee & Payment Verification · ${cos.cosNumber}`}
+      subtitle="Review admin-configured fees, follow payment instructions, upload proof, and track verification status"
     >
       <div className="space-y-4">
         {formErr && (
@@ -271,471 +500,646 @@ export function CosPaymentModal({
           </div>
         )}
 
-        {/* CoS Record Summary Header */}
-        <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        {/* CoS Overview & Balance Header */}
+        <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-sm font-bold text-[#1a365d]">
                 {cos.cosNumber}
               </span>
-              <span className="text-xs text-slate-400">·</span>
-              <span className="text-xs font-semibold text-slate-800">
-                {cos.cosType} CoS
-              </span>
-              <span className="text-xs text-slate-400">·</span>
-              <span className="text-xs text-slate-600">
-                {cos.workerName || "Unassigned"}
-              </span>
+              <StatusBadge
+                label={cos.cosType}
+                tone={cos.cosType === "Defined" ? "navy" : "gold"}
+                dot={false}
+              />
+              <StatusBadge label={cos.status} />
+              <StatusBadge label={resolvedCurrent.paymentStatus} />
+              <StatusBadge
+                label={`Proof: ${resolvedCurrent.proofStatus}`}
+                tone={
+                  resolvedCurrent.proofStatus === "Verified"
+                    ? "emerald"
+                    : resolvedCurrent.proofStatus === "Rejected"
+                      ? "rose"
+                      : resolvedCurrent.proofStatus === "Pending Review"
+                        ? "amber"
+                        : "slate"
+                }
+                dot={false}
+              />
             </div>
-            <div className="mt-0.5 text-[11px] text-slate-500">
-              {cos.jobTitle} (SOC {cos.socCode}) · {cos.branch}
+            <div className="mt-1 text-xs text-slate-600">
+              {cos.workerName || "Unassigned Worker"} · {cos.jobTitle} (SOC {cos.socCode}) ·{" "}
+              {cos.branch}
             </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <StatusBadge label={cos.status} />
-            <StatusBadge label={resolvedCurrent.paymentStatus} />
+
+          <div className="grid grid-cols-3 gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-center text-[11px] tabular-nums shrink-0">
+            <div>
+              <div className="text-slate-400">Payable</div>
+              <div className="font-bold text-[#1a365d]">
+                {formatCurrencyGbp(feeCalculation.totalPayableGbp)}
+              </div>
+            </div>
+            <div className="border-x border-slate-100 px-2">
+              <div className="text-slate-400">Paid</div>
+              <div className="font-bold text-emerald-700">
+                {formatCurrencyGbp(resolvedCurrent.amountPaidGbp)}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-400">Balance</div>
+              <div
+                className={`font-bold ${
+                  effectiveOutstanding > 0 ? "text-amber-700" : "text-slate-700"
+                }`}
+              >
+                {formatCurrencyGbp(effectiveOutstanding)}
+              </div>
+            </div>
           </div>
         </div>
 
-        {showReceiptView ? (
-          <div className="space-y-4">
-            <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
-              <div className="flex items-center justify-between px-4 py-3">
-                <div className="flex items-center gap-2">
-                  {resolvedCurrent.paymentStatus === "Paid" ? (
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                  ) : (
-                    <Receipt className="h-4 w-4 text-[#1a365d]" />
-                  )}
-                  <span className="text-xs font-semibold text-slate-900">
-                    UKVI CoS Fee &amp; Payment Summary
+        {/* Rejection Notice */}
+        {resolvedCurrent.paymentStatus === "Failed" &&
+          resolvedCurrent.rejectionReason && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900">
+              <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              <div>
+                <span className="font-semibold">Previous Payment Proof Rejected: </span>
+                {resolvedCurrent.rejectionReason}
+              </div>
+            </div>
+          )}
+
+        {/* Section 1: Dynamic Admin-Configured Fee Breakdown */}
+        <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#1a365d]">
+                Applicable CoS Fee Breakdown
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Calculated dynamically from Admin-configured fee rules ({cos.cosType} CoS).
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <label className="text-[11px] font-medium text-slate-600">
+                Duration:
+              </label>
+              <select
+                value={durationYears}
+                onChange={(e) => setDurationYears(Number(e.target.value))}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+              >
+                {[1, 2, 3, 4, 5].map((y) => (
+                  <option key={y} value={y}>
+                    {y} {y === 1 ? "Year" : "Years"}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {optionalFeeItems.length > 0 && (
+            <div className="flex flex-wrap gap-3 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs">
+              <span className="font-semibold text-slate-600">Optional Add-ons:</span>
+              {optionalFeeItems.map((fee) => (
+                <label
+                  key={fee.id}
+                  className="inline-flex cursor-pointer items-center gap-1.5 text-slate-700"
+                >
+                  <input
+                    type="checkbox"
+                    checked={selectedFeeIds.includes(fee.id)}
+                    onChange={() => toggleOptionalFee(fee.id)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-[#1a365d]"
+                  />
+                  <span>
+                    {fee.name} ({formatCurrencyGbp(fee.amountGbp)}
+                    {fee.perYear ? "/yr" : ""})
                   </span>
-                </div>
-                <span className="text-base font-bold text-[#1a365d] tabular-nums">
-                  {formatCurrencyGbp(resolvedCurrent.totalAmountGbp)}
-                </span>
-              </div>
+                </label>
+              ))}
+            </div>
+          )}
 
-              <div className="grid grid-cols-1 gap-3 px-4 py-3 text-xs sm:grid-cols-2">
-                <div className="flex items-start justify-between gap-3 sm:block">
-                  <span className="text-slate-500 shrink-0">CoS Assignment Fee</span>
-                  <div className="text-right font-semibold text-slate-800 tabular-nums sm:text-left">
-                    {formatCurrencyGbp(resolvedCurrent.cosFeeGbp)}{" "}
-                    <span className="font-normal text-slate-500">
-                      ({resolvedCurrent.feeTier})
-                    </span>
-                  </div>
-                </div>
-                <div className="flex items-start justify-between gap-3 sm:block">
-                  <span className="text-slate-500 shrink-0">Immigration Skills Charge</span>
-                  <div className="text-right font-semibold text-slate-800 tabular-nums sm:text-left">
-                    {resolvedCurrent.iscExempt
-                      ? "£0 (ISC Exempt)"
-                      : `${formatCurrencyGbp(resolvedCurrent.iscFeeGbp)} (${resolvedCurrent.sponsorSize} · ${resolvedCurrent.iscDurationYears} yr)`}
-                  </div>
-                </div>
-                <div className="flex items-start justify-between gap-3 sm:block">
-                  <span className="text-slate-500 shrink-0">Priority Allocation Fee</span>
-                  <div className="text-right font-semibold text-slate-800 tabular-nums sm:text-left">
-                    {formatCurrencyGbp(resolvedCurrent.priorityFeeGbp)}
-                  </div>
-                </div>
-                <div className="flex items-start justify-between gap-3 sm:block">
-                  <span className="text-slate-500 shrink-0">Payment Method</span>
-                  <div className="text-right font-semibold text-slate-800 sm:text-left">
-                    {resolvedCurrent.paymentMethod || "Not specified"}
-                    {resolvedCurrent.cardLast4
-                      ? ` ···· ${resolvedCurrent.cardLast4}`
-                      : ""}
-                  </div>
-                </div>
-                <div className="flex items-start justify-between gap-3 sm:block">
-                  <span className="text-slate-500 shrink-0">UKVI Payment Reference</span>
-                  <div className="text-right font-mono font-semibold text-[#1a365d] sm:text-left">
-                    {resolvedCurrent.paymentReference || "—"}
-                  </div>
-                </div>
-                <div className="flex items-start justify-between gap-3 sm:block">
-                  <span className="text-slate-500 shrink-0">Recorded By / Date</span>
-                  <div className="text-right font-medium text-slate-800 tabular-nums sm:text-left">
-                    {resolvedCurrent.paidByName || "Compliance Officer"}
-                    {resolvedCurrent.paidAt
-                      ? ` · ${formatDateTime(resolvedCurrent.paidAt)}`
-                      : ""}
-                  </div>
-                </div>
-              </div>
+          <div className="overflow-x-auto rounded-lg border border-slate-200">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-3 py-2">Fee Item</th>
+                  <th className="px-3 py-2">Category</th>
+                  <th className="px-3 py-2 text-right">Unit</th>
+                  <th className="px-3 py-2 text-right">Qty</th>
+                  <th className="px-3 py-2 text-right">Subtotal</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 tabular-nums">
+                {feeCalculation.lineItems.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={5}
+                      className="px-3 py-3 text-center text-slate-500"
+                    >
+                      No active fee items configured for {cos.cosType} CoS.
+                    </td>
+                  </tr>
+                ) : (
+                  feeCalculation.lineItems.map((item) => (
+                    <tr key={item.feeId}>
+                      <td className="px-3 py-2 font-medium text-slate-800">
+                        {item.name}
+                      </td>
+                      <td className="px-3 py-2 text-slate-500">{item.category}</td>
+                      <td className="px-3 py-2 text-right text-slate-700">
+                        {formatCurrencyGbp(item.unitAmountGbp)}
+                      </td>
+                      <td className="px-3 py-2 text-right text-slate-700">
+                        {item.quantity}
+                      </td>
+                      <td className="px-3 py-2 text-right font-semibold text-slate-900">
+                        {formatCurrencyGbp(item.totalGbp)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+              <tfoot className="border-t border-slate-200 bg-slate-50/80 text-xs font-bold tabular-nums">
+                <tr>
+                  <td colSpan={4} className="px-3 py-2.5 text-right text-slate-700">
+                    Total Payable
+                  </td>
+                  <td className="px-3 py-2.5 text-right text-[#1a365d]">
+                    {formatCurrencyGbp(feeCalculation.totalPayableGbp)}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
 
-              {resolvedCurrent.paymentNotes && (
-                <div className="px-4 py-2.5 text-xs text-slate-600">
-                  <span className="font-medium text-slate-700">Notes: </span>
-                  {resolvedCurrent.paymentNotes}
-                </div>
-              )}
+        {/* Section 2: Payment Method, Instructions & Proof Upload Form */}
+        <form
+          onSubmit={handleSubmitPayment}
+          className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#1a365d]">
+              <CreditCard className="h-4 w-4 text-[#d4af37]" />
+              Payment Method &amp; Proof Submission
+            </div>
+            <span className="text-[11px] font-medium text-slate-500">
+              Manual confirmation only · Submitting places payment in Pending Review
+            </span>
+          </div>
+
+          {/* Method Selection & Instructions */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Payment Method *
+              </label>
+              <select
+                value={paymentMethodId}
+                onChange={(e) => handleMethodChange(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium"
+              >
+                {activeMethods.length === 0 && (
+                  <option value="">No active methods configured</option>
+                )}
+                {activeMethods.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.methodType})
+                  </option>
+                ))}
+              </select>
             </div>
 
-            {!permissions.canManageCos && (
-              <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
-                <Lock className="h-4 w-4 shrink-0 text-slate-400" />
-                <span>
-                  Read-only view. Only Administrators or Managers can submit or modify CoS payments.
-                </span>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
-              <button
-                type="button"
-                onClick={() => void handleDownloadReceipt()}
-                disabled={downloadingReceipt}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#1a365d] hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
-              >
-                <Download className="h-3.5 w-3.5 text-[#d4af37]" />
-                {downloadingReceipt ? "Generating PDF..." : "Download Receipt PDF"}
-              </button>
-              <div className="flex items-center gap-2">
-                {permissions.canManageCos && (
-                  <button
-                    type="button"
-                    onClick={() => setEditingPaidRecord(true)}
-                    className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                  >
-                    Edit Payment / Refund
-                  </button>
-                )}
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Payment Reference *
+              </label>
+              <div className="flex gap-1.5">
+                <input
+                  value={paymentReference}
+                  onChange={(e) => setPaymentReference(e.target.value)}
+                  placeholder="PAY-..."
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs uppercase"
+                />
                 <button
                   type="button"
-                  onClick={onClose}
-                  className="rounded-xl bg-[#1a365d] px-4 py-2 text-xs font-semibold text-white hover:bg-[#13294b] whitespace-nowrap"
+                  onClick={() =>
+                    setPaymentReference(
+                      generateCosPaymentReference(
+                        cos.cosNumber,
+                        undefined,
+                        selectedMethod?.referencePrefix || "PAY"
+                      )
+                    )
+                  }
+                  title="Generate Payment Reference"
+                  className="inline-flex shrink-0 items-center rounded-lg border border-slate-300 bg-white px-2.5 text-slate-600 hover:bg-slate-100"
                 >
-                  Close
+                  <RefreshCw className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
           </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {/* Fee Breakdown Builder */}
-            <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-800">
-                  UKVI CoS Fee &amp; Immigration Skills Charge (ISC) Calculator
+
+          {selectedMethod && (
+            <div className="rounded-xl border border-[#1a365d]/20 bg-white p-3 text-xs space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#1a365d]">
+                  <Info className="h-3.5 w-3.5 text-[#d4af37]" />
+                  {selectedMethod.name} Instructions
                 </span>
-                <span className="text-sm font-bold text-[#1a365d] tabular-nums">
-                  Total: {formatCurrencyGbp(paymentStatus === "Waived" ? 0 : breakdown.totalAmountGbp)}
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    selectedMethod.requiresProof
+                      ? "bg-amber-50 text-amber-800 border border-amber-200"
+                      : "bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  {selectedMethod.requiresProof
+                    ? "Receipt / Proof Required"
+                    : "Proof Optional"}
                 </span>
               </div>
+              {selectedMethod.instructions && (
+                <p className="text-slate-600 leading-relaxed">
+                  {selectedMethod.instructions}
+                </p>
+              )}
+              {selectedMethod.accountDetails && (
+                <div className="rounded-lg bg-slate-50 px-2.5 py-1.5 font-mono text-[11px] text-slate-800">
+                  {selectedMethod.accountDetails}
+                </div>
+              )}
+            </div>
+          )}
 
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Payer / Authorising Contact *
+              </label>
+              <input
+                value={payerName}
+                onChange={(e) => setPayerName(e.target.value)}
+                placeholder="Payer full name or finance team"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+              />
+            </div>
+
+            {isCardMethod ? (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Card Last 4 Digits (Optional)
+                </label>
+                <input
+                  value={cardLast4}
+                  maxLength={4}
+                  inputMode="numeric"
+                  onChange={(e) => setCardLast4(sanitizeCardLast4(e.target.value))}
+                  placeholder="e.g. 4242"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs tabular-nums"
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Submission Note
+                </label>
+                <input
+                  value={submissionNote}
+                  onChange={(e) => setSubmissionNote(e.target.value)}
+                  placeholder="Bank remittance date or internal invoice #"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                />
+              </div>
+            )}
+          </div>
+
+          {isCardMethod && (
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700">
+                Submission Note
+              </label>
+              <input
+                value={submissionNote}
+                onChange={(e) => setSubmissionNote(e.target.value)}
+                placeholder="Optional card receipt reference or finance note"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+              />
+            </div>
+          )}
+
+          {/* Proof of Payment Upload / Receipt Link */}
+          <div className="rounded-xl border border-dashed border-slate-300 bg-white p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-800">
+                Payment Receipt / Proof of Payment{" "}
+                {selectedMethod?.requiresProof ? (
+                  <span className="text-rose-600">*</span>
+                ) : (
+                  <span className="font-normal text-slate-400">(Optional)</span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx"
+                  onChange={handleProofFileChange}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingProof}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-[#1a365d] hover:bg-slate-100 disabled:opacity-60"
+                >
+                  <Upload className="h-3.5 w-3.5 text-[#d4af37]" />
+                  {uploadingProof
+                    ? `Uploading ${uploadProgress}%...`
+                    : "Upload Receipt File"}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                type="url"
+                value={proofUrl}
+                onChange={(e) => setProofUrl(e.target.value)}
+                placeholder="Or paste verified receipt link (https://...)"
+                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+              />
+              <input
+                value={proofFileName}
+                onChange={(e) => setProofFileName(e.target.value)}
+                placeholder="Receipt label (e.g. bank-remittance.pdf)"
+                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+              />
+            </div>
+
+            {proofUrl.trim() && (
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 px-3 py-1.5 text-xs text-emerald-900">
+                <div className="flex items-center gap-1.5 truncate">
+                  <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  <span className="truncate font-medium">
+                    {proofFileName || "Attached Payment Proof"}
+                  </span>
+                </div>
+                <a
+                  href={proofUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex shrink-0 items-center gap-1 font-semibold text-[#1a365d] hover:underline"
+                >
+                  Open Proof <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-[11px] text-slate-500">
+              Submitting records a Pending transaction and notifies Admins for verification.
+            </span>
+            <button
+              type="submit"
+              disabled={saving || uploadingProof}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1a365d] px-4 py-2 text-xs font-semibold text-white hover:bg-[#13294b] disabled:opacity-60"
+            >
+              <Upload className="h-3.5 w-3.5 text-[#d4af37]" />
+              {saving
+                ? "Submitting..."
+                : "Submit Payment & Proof for Verification"}
+            </button>
+          </div>
+        </form>
+
+        {/* Section 3: Admin Verification & Settlement Gate */}
+        <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#1a365d]">
+              <ShieldCheck className="h-4 w-4 text-emerald-700" />
+              Admin Payment Verification &amp; Approval
+            </div>
+            {resolvedCurrent.verifiedByName && (
+              <span className="text-[11px] text-slate-500">
+                Last reviewed by <strong>{resolvedCurrent.verifiedByName}</strong>
+                {resolvedCurrent.verifiedAt
+                  ? ` · ${formatDateTime(resolvedCurrent.verifiedAt)}`
+                  : ""}
+              </span>
+            )}
+          </div>
+
+          {!permissions.canVerifyCosPayments ? (
+            <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
+              <Lock className="h-4 w-4 shrink-0 text-slate-400" />
+              <span>
+                Only an Administrator can verify submitted proofs and mark a payment as Paid, Failed, or Refunded.
+              </span>
+            </div>
+          ) : (
+            <div className="space-y-3">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">
-                    CoS Fee Tier
+                    Admin Verification Note
                   </label>
-                  <select
-                    value={feeTier}
-                    onChange={(e) => setFeeTier(e.target.value as CosFeeTier)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-                  >
-                    {COS_FEE_TIERS.map((tier) => (
-                      <option key={tier} value={tier}>
-                        {tier}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {feeTier === "Custom" ? (
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Custom CoS Fee (£)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={customCosFeeGbp}
-                      onChange={(e) => setCustomCosFeeGbp(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs tabular-nums"
-                    />
-                  </div>
-                ) : (
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Sponsor Size (ISC Rate)
-                    </label>
-                    <select
-                      value={sponsorSize}
-                      onChange={(e) => setSponsorSize(e.target.value as CosSponsorSize)}
-                      disabled={iscExempt}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs disabled:bg-slate-100"
-                    >
-                      {COS_SPONSOR_SIZES.map((sz) => (
-                        <option key={sz} value={sz}>
-                          {sz} ({sz === "Medium / Large" ? "£1,320/yr" : "£364/yr"})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                {feeTier === "Custom" && (
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Sponsor Size (ISC Rate)
-                    </label>
-                    <select
-                      value={sponsorSize}
-                      onChange={(e) => setSponsorSize(e.target.value as CosSponsorSize)}
-                      disabled={iscExempt}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs disabled:bg-slate-100"
-                    >
-                      {COS_SPONSOR_SIZES.map((sz) => (
-                        <option key={sz} value={sz}>
-                          {sz} ({sz === "Medium / Large" ? "£1,320/yr" : "£364/yr"})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Sponsorship Duration (Years)
-                  </label>
-                  <select
-                    value={iscDurationYears}
-                    onChange={(e) => setIscDurationYears(Number(e.target.value))}
-                    disabled={iscExempt}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs disabled:bg-slate-100"
-                  >
-                    {[1, 2, 3, 4, 5].map((y) => (
-                      <option key={y} value={y}>
-                        {y} {y === 1 ? "Year" : "Years"}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Payment Action / Status
-                  </label>
-                  <select
-                    value={paymentStatus}
-                    onChange={(e) => setPaymentStatus(e.target.value as CosPaymentStatus)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
-                  >
-                    {COS_PAYMENT_STATUSES.map((st) => (
-                      <option key={st} value={st}>
-                        {st === "Paid"
-                          ? "Paid (Confirm Settlement)"
-                          : st === "Waived"
-                            ? "Waived / Fee Exempt"
-                            : st}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-4 pt-1 text-xs">
-                <label className="inline-flex cursor-pointer items-center gap-2 text-slate-700">
                   <input
-                    type="checkbox"
-                    checked={iscExempt}
-                    onChange={(e) => setIscExempt(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-[#1a365d]"
+                    value={verificationNote}
+                    onChange={(e) => setVerificationNote(e.target.value)}
+                    placeholder="Bank statement matched / receipt ref verified..."
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                   />
-                  ISC Exempt Route / SOC (No Immigration Skills Charge)
-                </label>
-                <label className="inline-flex cursor-pointer items-center gap-2 text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={priorityService}
-                    onChange={(e) => setPriorityService(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-[#1a365d]"
-                  />
-                  Priority CoS Service (+{formatCurrencyGbp(COS_PRIORITY_FEE_GBP)})
-                </label>
-              </div>
-
-              {/* Breakdown Strip */}
-              <div className="grid grid-cols-3 gap-2 border-t border-slate-100 pt-2.5 text-[11px] text-slate-600 tabular-nums">
-                <div>
-                  CoS Fee:{" "}
-                  <strong className="text-slate-900">
-                    {formatCurrencyGbp(breakdown.cosFeeGbp)}
-                  </strong>
                 </div>
-                <div>
-                  ISC Charge:{" "}
-                  <strong className="text-slate-900">
-                    {formatCurrencyGbp(breakdown.iscFeeGbp)}
-                  </strong>
-                </div>
-                <div>
-                  Priority:{" "}
-                  <strong className="text-slate-900">
-                    {formatCurrencyGbp(breakdown.priorityFeeGbp)}
-                  </strong>
-                </div>
-              </div>
-            </div>
-
-            {/* Payment Method & Settlement Details */}
-            {paymentStatus !== "Waived" && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                  <CreditCard className="h-4 w-4 text-[#1a365d]" />
-                  Payment Method &amp; Reference
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Payment Method {paymentStatus === "Paid" ? "*" : ""}
-                    </label>
-                    <select
-                      value={paymentMethod}
-                      onChange={(e) =>
-                        setPaymentMethod(e.target.value as CosPaymentMethod)
-                      }
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-                    >
-                      <option value="">— Select Payment Method —</option>
-                      {COS_PAYMENT_METHODS.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      UKVI Payment Reference {paymentStatus === "Paid" ? "*" : ""}
-                    </label>
-                    <div className="flex gap-1.5">
-                      <input
-                        value={paymentReference}
-                        onChange={(e) => setPaymentReference(e.target.value)}
-                        placeholder="UKVI-PAY-..."
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs uppercase"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPaymentReference(
-                            generateCosPaymentReference(cos.cosNumber)
-                          )
-                        }
-                        title="Generate Payment Reference"
-                        className="inline-flex shrink-0 items-center rounded-lg border border-slate-300 bg-white px-2.5 text-slate-600 hover:bg-slate-100"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Authorising Officer / Payer Name
-                    </label>
-                    <input
-                      value={payerName}
-                      onChange={(e) => setPayerName(e.target.value)}
-                      placeholder="Officer or finance contact"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-                    />
-                  </div>
-
-                  {isCardMethod && (
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
-                        Card Last 4 Digits (Optional)
-                      </label>
-                      <input
-                        value={cardLast4}
-                        maxLength={4}
-                        inputMode="numeric"
-                        onChange={(e) => setCardLast4(sanitizeCardLast4(e.target.value))}
-                        placeholder="e.g. 4242"
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs tabular-nums"
-                      />
-                    </div>
-                  )}
-                </div>
-
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Finance / UKVI Receipt Notes
+                    Rejection / Failure Reason (required if rejecting)
                   </label>
                   <input
-                    value={paymentNotes}
-                    onChange={(e) => setPaymentNotes(e.target.value)}
-                    placeholder="Optional invoice number or GOV.UK Pay transaction note"
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                    value={rejectionReason}
+                    onChange={(e) => setRejectionReason(e.target.value)}
+                    placeholder="e.g. Receipt amount mismatch or unreadable proof"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                   />
                 </div>
               </div>
-            )}
 
-            {(cos.status === "Draft" || cos.status === "Available") &&
-              paymentStatus === "Paid" && (
-                <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs font-medium text-emerald-900">
+              <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs">
+                <label className="flex cursor-pointer items-start gap-2 font-semibold text-emerald-950">
                   <input
                     type="checkbox"
-                    checked={issueOnPayment}
-                    onChange={(e) => setIssueOnPayment(e.target.checked)}
-                    className="h-4 w-4 rounded border-emerald-400 text-emerald-700"
+                    checked={verificationConfirmed}
+                    onChange={(e) => setVerificationConfirmed(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-emerald-400 text-emerald-700"
                   />
                   <span>
-                    {cos.workerId
-                      ? `Issue CoS immediately upon payment (updates status from ${cos.status} to Assigned)`
-                      : `Mark Draft CoS as Available immediately upon payment`}
+                    I confirm that payment funds and/or proof of payment for{" "}
+                    {formatCurrencyGbp(feeCalculation.totalPayableGbp)} have been independently verified.
                   </span>
                 </label>
+
+                {(cos.status === "Draft" || cos.status === "Available") && (
+                  <label className="flex cursor-pointer items-center gap-2 text-emerald-900">
+                    <input
+                      type="checkbox"
+                      checked={issueOnPayment}
+                      onChange={(e) => setIssueOnPayment(e.target.checked)}
+                      className="h-4 w-4 rounded border-emerald-400 text-emerald-700"
+                    />
+                    <span>
+                      {cos.workerId
+                        ? `Issue CoS immediately when Paid (updates status from ${cos.status} to Assigned)`
+                        : "Mark Draft CoS as Available immediately when Paid"}
+                    </span>
+                  </label>
+                )}
+              </div>
+
+              {selectedMethod?.requiresProof && !proofUrl.trim() && (
+                <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  <span>
+                    {selectedMethod.name} requires a payment proof before approving as Paid.
+                  </span>
+                </div>
               )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4">
-              {resolvedCurrent.paymentStatus === "Paid" ||
-              resolvedCurrent.paymentStatus === "Waived" ? (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setEditingPaidRecord(false)}
-                  className="text-xs font-semibold text-slate-600 hover:underline whitespace-nowrap"
+                  disabled={
+                    verifying ||
+                    !verificationConfirmed ||
+                    Boolean(selectedMethod?.requiresProof && !proofUrl.trim())
+                  }
+                  onClick={() => void handleAdminDecision("Paid")}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                 >
-                  Back to Receipt
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {verifying ? "Processing..." : "Verify & Mark Paid"}
                 </button>
-              ) : (
-                <span className="text-[11px] text-slate-500">
-                  Saved securely to sponsorship ledger &amp; audit trail
-                </span>
-              )}
-
-              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={onClose}
-                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  disabled={verifying || rejectionReason.trim().length < 3}
+                  onClick={() => void handleAdminDecision("Failed")}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
                 >
-                  Cancel
+                  <XCircle className="h-3.5 w-3.5" />
+                  Reject Proof (Mark Failed)
                 </button>
                 <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1a365d] px-4 py-2 text-xs font-semibold text-white hover:bg-[#13294b] disabled:opacity-60 whitespace-nowrap"
+                  type="button"
+                  disabled={verifying}
+                  onClick={() => void handleAdminDecision("Refunded")}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                 >
-                  <CreditCard className="h-3.5 w-3.5 text-[#d4af37]" />
-                  {saving
-                    ? "Processing..."
-                    : paymentStatus === "Paid"
-                      ? `Pay & Confirm (${formatCurrencyGbp(breakdown.totalAmountGbp)})`
-                      : "Save Payment Details"}
+                  Mark Refunded
                 </button>
               </div>
             </div>
-          </form>
-        )}
+          )}
+        </div>
+
+        {/* Section 4: Transaction History for this CoS */}
+        <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+              CoS Payment Transaction History ({cosHistory.length})
+            </h3>
+            {resolvedCurrent.receiptNumber && (
+              <span className="font-mono text-[11px] font-semibold text-[#1a365d]">
+                Receipt: {resolvedCurrent.receiptNumber}
+              </span>
+            )}
+          </div>
+
+          {cosHistory.length === 0 ? (
+            <p className="text-xs text-slate-500">
+              {resolvedCurrent.paymentReference
+                ? `Current record: ${resolvedCurrent.paymentMethod || "Manual"} · Ref ${resolvedCurrent.paymentReference} · ${resolvedCurrent.paymentStatus} (${formatCurrencyGbp(resolvedCurrent.totalAmountGbp)})`
+                : "No payment transactions logged for this CoS yet."}
+            </p>
+          ) : (
+            <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+              {cosHistory.map((tx) => (
+                <div
+                  key={tx.id}
+                  className="flex flex-col justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs sm:flex-row sm:items-center"
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono font-semibold text-[#1a365d]">
+                        {tx.receiptNumber}
+                      </span>
+                      <StatusBadge
+                        label={tx.paymentStatus}
+                        dot={false}
+                        className="px-2 py-0 text-[10px]"
+                      />
+                      <StatusBadge
+                        label={tx.proofStatus}
+                        dot={false}
+                        className="px-2 py-0 text-[10px]"
+                      />
+                      <span className="font-semibold text-slate-900 tabular-nums">
+                        {formatCurrencyGbp(tx.totalPayableGbp)}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {tx.paymentMethodName} · Ref {tx.paymentReference} · Submitted by{" "}
+                      {tx.submittedByName} ({formatDateTime(tx.submittedAt)})
+                    </div>
+                    {tx.rejectionReason && (
+                      <div className="text-[11px] text-rose-700">
+                        Reason: {tx.rejectionReason}
+                      </div>
+                    )}
+                  </div>
+                  {tx.proofUrl && (
+                    <a
+                      href={tx.proofUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1a365d] hover:bg-slate-100"
+                    >
+                      Proof <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Footer Actions */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
+          <button
+            type="button"
+            onClick={() => void handleDownloadReceipt()}
+            disabled={downloadingReceipt}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#1a365d] hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5 text-[#d4af37]" />
+            {downloadingReceipt ? "Generating Receipt..." : "Download Receipt PDF"}
+          </button>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#1a365d] px-4 py-2 text-xs font-semibold text-white hover:bg-[#13294b]"
+          >
+            <Receipt className="h-3.5 w-3.5 text-[#d4af37]" />
+            Close
+          </button>
+        </div>
       </div>
     </Modal>
   );

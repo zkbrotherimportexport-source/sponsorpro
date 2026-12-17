@@ -20,16 +20,79 @@ export interface BrevoSendResult {
   error?: string;
 }
 
+export function isPlaceholderEmail(email?: string | null): boolean {
+  const clean = (email || "").trim().toLowerCase();
+  if (!clean) return true;
+  if (clean.endsWith("@example.com") || clean.endsWith("@example.org")) return true;
+  if (clean.includes("your-verified-sender")) return true;
+  return false;
+}
+
+let cachedSenders: { fetchedAt: number; emails: string[] } | null = null;
+
+export async function getVerifiedBrevoSenders(apiKey: string): Promise<string[]> {
+  if (!apiKey) return [];
+  const now = Date.now();
+  if (cachedSenders && now - cachedSenders.fetchedAt < 5 * 60 * 1000) {
+    return cachedSenders.emails;
+  }
+  try {
+    const res = await fetch(`${BREVO_API_BASE}/senders`, {
+      method: "GET",
+      headers: {
+        accept: "application/json",
+        "api-key": apiKey,
+      },
+      cache: "no-store",
+    });
+    if (!res.ok) return [];
+    const data = await res.json().catch(() => ({}));
+    const list = Array.isArray(data?.senders) ? data.senders : [];
+    const active = list
+      .filter((s: { active?: boolean; email?: string }) => s?.active !== false && typeof s?.email === "string")
+      .map((s: { email: string }) => s.email.trim())
+      .filter(Boolean);
+    cachedSenders = { fetchedAt: now, emails: active };
+    return active;
+  } catch {
+    return [];
+  }
+}
+
+export async function getRecentBrevoEvents(apiKey: string, recipientEmail?: string): Promise<unknown[]> {
+  if (!apiKey) return [];
+  try {
+    const qs = new URLSearchParams({ limit: "5" });
+    if (recipientEmail) qs.set("email", recipientEmail);
+    const res = await fetch(`${BREVO_API_BASE}/smtp/statistics/events?${qs.toString()}`, {
+      method: "GET",
+      headers: {
+        accept: "application/json",
+        "api-key": apiKey,
+      },
+      cache: "no-store",
+    });
+    if (!res.ok) return [];
+    const data = await res.json().catch(() => ({}));
+    return Array.isArray(data?.events) ? data.events : [];
+  } catch {
+    return [];
+  }
+}
+
 export function getBrevoConfig() {
   const apiKey = process.env.BREVO_API_KEY || "";
   const smtpKey = process.env.BREVO_SMTP_KEY || "";
   const senderName = process.env.BREVO_SENDER_NAME || PORTAL_BRAND.appName;
-  const senderEmail = process.env.BREVO_SENDER_EMAIL || PORTAL_BRAND.email;
+  const rawSenderEmail = process.env.BREVO_SENDER_EMAIL || PORTAL_BRAND.email;
+  const senderEmail = isPlaceholderEmail(rawSenderEmail) ? "" : rawSenderEmail.trim();
   return {
     apiKey,
     smtpKey,
     senderName,
     senderEmail,
+    rawSenderEmail,
+    senderIsPlaceholder: isPlaceholderEmail(rawSenderEmail),
     configured: Boolean(apiKey),
   };
 }
@@ -37,6 +100,8 @@ export function getBrevoConfig() {
 export async function testBrevoConnection(): Promise<{
   ok: boolean;
   email?: string;
+  verifiedSenders?: string[];
+  senderConfigured?: boolean;
   companyName?: string;
   plan?: string;
   error?: string;
@@ -46,6 +111,9 @@ export async function testBrevoConnection(): Promise<{
     return { ok: false, error: "Email service key is not configured on the server." };
   }
   try {
+    const verifiedSenders = await getVerifiedBrevoSenders(apiKey);
+    const resolvedSender = senderEmail || verifiedSenders[0] || "";
+
     const res = await fetch(`${BREVO_API_BASE}/account`, {
       method: "GET",
       headers: {
@@ -58,7 +126,9 @@ export async function testBrevoConnection(): Promise<{
     if (res.ok) {
       return {
         ok: true,
-        email: data.email || senderEmail,
+        email: resolvedSender || data.email || "",
+        verifiedSenders,
+        senderConfigured: Boolean(resolvedSender),
         companyName: data.companyName || PORTAL_BRAND.appName,
         plan: Array.isArray(data.plan) && data.plan[0] ? data.plan[0].type : "active",
       };
@@ -81,9 +151,11 @@ export async function testBrevoConnection(): Promise<{
       if (smtpRes.ok) {
         return {
           ok: true,
-          email: senderEmail,
+          email: resolvedSender,
+          verifiedSenders,
+          senderConfigured: Boolean(resolvedSender),
           companyName: PORTAL_BRAND.appName,
-          plan: `SMTP Scoped (${smtpData.delivered ?? 0} delivered)`,
+          plan: `SMTP Scoped (${smtpData.delivered ?? 0} delivered, ${smtpData.hardBounces ?? 0} hard bounces, ${smtpData.blocked ?? 0} blocked)`,
         };
       }
     }
@@ -111,10 +183,27 @@ export async function sendBrevoEmail(
     };
   }
 
+  let effectiveSenderEmail = !isPlaceholderEmail(payload.senderEmail)
+    ? payload.senderEmail!.trim()
+    : cfg.senderEmail;
+
+  if (!effectiveSenderEmail) {
+    const verifiedSenders = await getVerifiedBrevoSenders(cfg.apiKey);
+    effectiveSenderEmail = verifiedSenders[0] || "";
+  }
+
+  if (!effectiveSenderEmail) {
+    return {
+      ok: false,
+      error:
+        "No verified sender email is configured (BREVO_SENDER_EMAIL is set to a placeholder). Configure your verified Brevo sender in Settings -> System Config or BREVO_SENDER_EMAIL.",
+    };
+  }
+
   const body: Record<string, unknown> = {
     sender: {
       name: payload.senderName || cfg.senderName,
-      email: payload.senderEmail || cfg.senderEmail,
+      email: effectiveSenderEmail,
     },
     to: [
       {

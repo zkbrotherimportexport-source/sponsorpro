@@ -1,24 +1,31 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Award,
   CreditCard,
   Edit3,
+  ExternalLink,
   Eye,
+  FileCheck2,
   Filter,
+  Info,
   Plus,
   Receipt,
   RefreshCw,
   RotateCcw,
+  Settings2,
+  ShieldCheck,
   SlidersHorizontal,
   Trash2,
+  Upload,
   UserPlus,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
 import { CosPaymentModal } from "@/components/cos/CosPaymentModal";
+import { CosLedgerTab } from "@/components/cos/CosLedgerTab";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/Badge";
@@ -27,23 +34,24 @@ import { SortHeader } from "@/components/ui/SortHeader";
 import { ToastStack, type ToastMessage } from "@/components/ui/Toast";
 import { BRANCHES, SOC_CODES } from "@/lib/constants";
 import {
-  calculateCosFeeBreakdown,
+  calculateDynamicCosFees,
+  computeOutstandingBalance,
   COS_FEE_GBM_GBP,
-  COS_FEE_TIERS,
-  COS_PAYMENT_METHODS,
   COS_PAYMENT_STATUSES,
-  COS_PRIORITY_FEE_GBP,
-  COS_SPONSOR_SIZES,
   generateCosPaymentReference,
+  normalizeCosPaymentConfig,
   resolveCosPayment,
   sanitizeCardLast4,
   summarizeCosPayments,
+  validatePaymentVerificationGate,
 } from "@/lib/cos-payment";
+import { uploadToCloudinary, validateDocumentFile } from "@/lib/cloudinary/client";
 import { cosSchema, quotaSettingsSchema } from "@/lib/schemas";
 import {
   createCosAllocation,
   deleteCosAllocation,
   saveSettingsDoc,
+  submitCosPaymentSubmission,
   updateCosAllocation,
 } from "@/lib/firebase/firestore-service";
 import {
@@ -56,17 +64,37 @@ import {
 import type {
   CosAllocation,
   CosFeeTier,
-  CosPaymentMethod,
   CosPaymentStatus,
   CosSponsorSize,
   CosStatus,
   CosType,
+  ProofVerificationStatus,
 } from "@/types";
 
 export function CosView() {
-  const { actor, permissions, permissionError } = useAuth();
-  const { cosAllocations, workers, quotaSettings, syncing, syncError, globalSearch } = useData();
+  const { actor, permissions, permissionError, getIdToken } = useAuth();
+  const {
+    cosAllocations,
+    cosTransactions,
+    cosPaymentConfig,
+    integrationSettings,
+    workers,
+    quotaSettings,
+    syncing,
+    syncError,
+    globalSearch,
+  } = useData();
 
+  const normalizedPaymentConfig = useMemo(
+    () => normalizeCosPaymentConfig(cosPaymentConfig),
+    [cosPaymentConfig]
+  );
+  const activePaymentMethods = useMemo(
+    () => normalizedPaymentConfig.paymentMethods.filter((m) => m.active),
+    [normalizedPaymentConfig]
+  );
+
+  const [activeTab, setActiveTab] = useState<"allocations" | "ledger">("allocations");
   const [localSearch, setLocalSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
@@ -101,19 +129,24 @@ export function CosView() {
   const [workEndDate, setWorkEndDate] = useState("");
   const [notes, setNotes] = useState("");
 
-  // CoS issuance payment form states
-  const [feeTier, setFeeTier] = useState<CosFeeTier>("Worker / GBM (£525)");
-  const [customCosFeeGbp, setCustomCosFeeGbp] = useState(String(COS_FEE_GBM_GBP));
+  // Dynamic CoS fee & payment form states
+  const [feeTier, setFeeTier] = useState<CosFeeTier>("Custom");
   const [sponsorSize, setSponsorSize] = useState<CosSponsorSize>("Small / Charitable");
-  const [iscDurationYears, setIscDurationYears] = useState(1);
-  const [iscExempt, setIscExempt] = useState(false);
-  const [priorityService, setPriorityService] = useState(false);
+  const [durationYears, setDurationYears] = useState(1);
+  const [selectedFeeIds, setSelectedFeeIds] = useState<string[]>([]);
   const [paymentStatus, setPaymentStatus] = useState<CosPaymentStatus>("Pending");
-  const [paymentMethod, setPaymentMethod] = useState<CosPaymentMethod | "">("GOV.UK Pay (Card)");
+  const [paymentMethodId, setPaymentMethodId] = useState("");
   const [paymentReference, setPaymentReference] = useState("");
   const [payerName, setPayerName] = useState("");
   const [cardLast4, setCardLast4] = useState("");
   const [paymentNotes, setPaymentNotes] = useState("");
+  const [proofUrl, setProofUrl] = useState("");
+  const [proofFileName, setProofFileName] = useState("");
+  const [proofPublicId, setProofPublicId] = useState("");
+  const [uploadingProof, setUploadingProof] = useState(false);
+  const [verificationConfirmed, setVerificationConfirmed] = useState(false);
+  const [rejectionReason, setRejectionReason] = useState("");
+  const proofInputRef = useRef<HTMLInputElement | null>(null);
 
   const [formErr, setFormErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -137,21 +170,45 @@ export function CosView() {
     (c) => c.cosType === "Undefined" && (c.status === "Assigned" || c.status === "Used")
   ).length;
   const paymentSummary = useMemo(
-    () => summarizeCosPayments(cosAllocations),
-    [cosAllocations]
+    () => summarizeCosPayments(cosAllocations, normalizedPaymentConfig),
+    [cosAllocations, normalizedPaymentConfig]
   );
 
-  const feeBreakdown = useMemo(
+  const pendingReviewCount = useMemo(() => {
+    const txPending = cosTransactions.filter(
+      (t) => t.paymentStatus === "Pending" && t.proofStatus === "Pending Review"
+    ).length;
+    return Math.max(txPending, paymentSummary.pendingVerificationCount);
+  }, [cosTransactions, paymentSummary.pendingVerificationCount]);
+
+  const optionalFeeItems = useMemo(
     () =>
-      calculateCosFeeBreakdown({
-        feeTier,
-        customCosFeeGbp: Number(customCosFeeGbp),
-        sponsorSize,
-        durationYears: iscDurationYears,
-        iscExempt,
-        priorityService,
+      normalizedPaymentConfig.feeItems.filter(
+        (f) =>
+          f.active &&
+          f.optional &&
+          (f.appliesToCosType === "All" || f.appliesToCosType === cosType)
+      ),
+    [normalizedPaymentConfig, cosType]
+  );
+
+  const selectedMethod = useMemo(
+    () =>
+      activePaymentMethods.find((m) => m.id === paymentMethodId) ||
+      activePaymentMethods[0] ||
+      null,
+    [activePaymentMethods, paymentMethodId]
+  );
+
+  const dynamicFeeResult = useMemo(
+    () =>
+      calculateDynamicCosFees(normalizedPaymentConfig, {
+        cosType,
+        durationYears,
+        selectedOptionalFeeIds: selectedFeeIds,
+        paymentStatus,
       }),
-    [feeTier, customCosFeeGbp, sponsorSize, iscDurationYears, iscExempt, priorityService]
+    [normalizedPaymentConfig, cosType, durationYears, selectedFeeIds, paymentStatus]
   );
 
   const openCreateModal = (preselectedWorkerId = "") => {
@@ -175,19 +232,28 @@ export function CosView() {
     setWorkEndDate("");
     setNotes("");
 
-    // Default payment fields for new CoS issuance
-    setFeeTier("Worker / GBM (£525)");
-    setCustomCosFeeGbp(String(COS_FEE_GBM_GBP));
+    const defaultMethod = activePaymentMethods[0];
+    setFeeTier("Custom");
     setSponsorSize("Small / Charitable");
-    setIscDurationYears(1);
-    setIscExempt(false);
-    setPriorityService(false);
+    setDurationYears(1);
+    setSelectedFeeIds([]);
     setPaymentStatus("Pending");
-    setPaymentMethod("GOV.UK Pay (Card)");
-    setPaymentReference(generateCosPaymentReference(nextCosRef));
+    setPaymentMethodId(defaultMethod?.id || "");
+    setPaymentReference(
+      generateCosPaymentReference(
+        nextCosRef,
+        undefined,
+        defaultMethod?.referencePrefix || "PAY"
+      )
+    );
     setPayerName(actor?.name || "");
     setCardLast4("");
     setPaymentNotes("");
+    setProofUrl("");
+    setProofFileName("");
+    setProofPublicId("");
+    setVerificationConfirmed(false);
+    setRejectionReason("");
     setModalOpen(true);
   };
 
@@ -208,22 +274,75 @@ export function CosView() {
     setWorkEndDate(c.workEndDate || "");
     setNotes(c.notes || "");
 
-    const resolvedPay = resolveCosPayment(c);
-    setFeeTier(resolvedPay.feeTier);
-    setCustomCosFeeGbp(String(resolvedPay.cosFeeGbp));
+    const resolvedPay = resolveCosPayment(c, normalizedPaymentConfig);
+    const matchedMethod =
+      activePaymentMethods.find((m) => m.id === resolvedPay.paymentMethodId) ||
+      activePaymentMethods.find((m) => m.name === resolvedPay.paymentMethod) ||
+      activePaymentMethods[0];
+    setFeeTier(resolvedPay.feeTier || "Custom");
     setSponsorSize(resolvedPay.sponsorSize);
-    setIscDurationYears(resolvedPay.iscDurationYears || 1);
-    setIscExempt(resolvedPay.iscExempt);
-    setPriorityService(resolvedPay.priorityService);
+    setDurationYears(resolvedPay.iscDurationYears || 1);
+    setSelectedFeeIds(resolvedPay.selectedFeeIds || []);
     setPaymentStatus(resolvedPay.paymentStatus);
-    setPaymentMethod(resolvedPay.paymentMethod || "GOV.UK Pay (Card)");
+    setPaymentMethodId(matchedMethod?.id || "");
     setPaymentReference(
-      resolvedPay.paymentReference || generateCosPaymentReference(c.cosNumber)
+      resolvedPay.paymentReference ||
+        generateCosPaymentReference(
+          c.cosNumber,
+          undefined,
+          matchedMethod?.referencePrefix || "PAY"
+        )
     );
     setPayerName(resolvedPay.payerName || actor?.name || "");
     setCardLast4(resolvedPay.cardLast4 || "");
     setPaymentNotes(resolvedPay.paymentNotes || "");
+    setProofUrl(resolvedPay.proofUrl || "");
+    setProofFileName(resolvedPay.proofFileName || "");
+    setProofPublicId(c.proofPublicId || "");
+    setVerificationConfirmed(resolvedPay.paymentStatus === "Paid");
+    setRejectionReason(resolvedPay.rejectionReason || "");
     setModalOpen(true);
+  };
+
+  const handleModalProofUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFormErr(null);
+
+    const validationErr = validateDocumentFile(file);
+    if (validationErr) {
+      setFormErr(validationErr);
+      e.target.value = "";
+      return;
+    }
+
+    if (!integrationSettings.cloudinaryCloudName?.trim()) {
+      setFormErr(
+        "File upload storage is not configured in Settings → System Config. Paste a verified HTTPS receipt link below instead."
+      );
+      e.target.value = "";
+      return;
+    }
+
+    setUploadingProof(true);
+    try {
+      const token = await getIdToken();
+      const uploaded = await uploadToCloudinary({
+        file,
+        cloudName: integrationSettings.cloudinaryCloudName,
+        uploadPreset: integrationSettings.cloudinaryUploadPreset,
+        folder: `${integrationSettings.cloudinaryFolder || "sponsorpro/documents"}/cos-proofs`,
+        authToken: token ?? undefined,
+      });
+      setProofUrl(uploaded.secureUrl);
+      setProofFileName(file.name);
+      setProofPublicId(uploaded.publicId);
+    } catch (err) {
+      setFormErr(getFriendlyErrorMessage(err, "Failed to upload payment proof."));
+    } finally {
+      setUploadingProof(false);
+      e.target.value = "";
+    }
   };
 
   const handleSaveCos = async (e: React.FormEvent) => {
@@ -240,10 +359,42 @@ export function CosView() {
       return;
     }
 
+    if (
+      paymentStatus === "Paid" ||
+      paymentStatus === "Failed" ||
+      paymentStatus === "Refunded"
+    ) {
+      const gate = validatePaymentVerificationGate({
+        targetStatus: paymentStatus,
+        canVerifyPayments: permissions.canVerifyCosPayments,
+        verificationConfirmed,
+        requiresProof: Boolean(selectedMethod?.requiresProof),
+        hasProof: Boolean(proofUrl.trim()),
+        rejectionReason,
+      });
+      if (!gate.ok) {
+        setFormErr(gate.error || "Payment verification gate check failed.");
+        return;
+      }
+    }
+
     const linkedWorker = workers.find((w) => w.id === workerId);
-    const totalDueGbp = paymentStatus === "Waived" ? 0 : feeBreakdown.totalAmountGbp;
-    const isCard =
-      paymentMethod === "GOV.UK Pay (Card)" || paymentMethod === "Corporate Card";
+    const isCard = selectedMethod?.methodType === "Card Payment";
+    const totalDueGbp = dynamicFeeResult.totalPayableGbp;
+    const amountPaidGbp = paymentStatus === "Paid" ? totalDueGbp : 0;
+    const outstandingBalanceGbp = computeOutstandingBalance(
+      totalDueGbp,
+      amountPaidGbp,
+      paymentStatus
+    );
+    const proofStatus: ProofVerificationStatus =
+      paymentStatus === "Paid"
+        ? "Verified"
+        : paymentStatus === "Failed"
+          ? "Rejected"
+          : proofUrl.trim()
+            ? "Pending Review"
+            : "Not Submitted";
 
     const parsed = cosSchema.safeParse({
       cosNumber: cosNumber.toUpperCase(),
@@ -263,23 +414,31 @@ export function CosView() {
       paymentStatus,
       feeTier,
       sponsorSize,
-      iscDurationYears: feeBreakdown.iscDurationYears,
-      iscExempt: feeBreakdown.iscExempt,
-      priorityService: feeBreakdown.priorityService,
-      cosFeeGbp: feeBreakdown.cosFeeGbp,
-      iscFeeGbp: feeBreakdown.iscFeeGbp,
-      priorityFeeGbp: feeBreakdown.priorityFeeGbp,
+      iscDurationYears: durationYears,
+      iscExempt: false,
+      priorityService: selectedFeeIds.length > 0,
+      cosFeeGbp:
+        dynamicFeeResult.lineItems[0]?.totalGbp ?? COS_FEE_GBM_GBP,
+      iscFeeGbp: dynamicFeeResult.lineItems
+        .filter((li) => li.perYear)
+        .reduce((s, li) => s + li.totalGbp, 0),
+      priorityFeeGbp: dynamicFeeResult.optionalTotalGbp,
       paymentAmountGbp: totalDueGbp,
-      paymentMethod: paymentStatus === "Paid" || paymentStatus === "Refunded" ? paymentMethod : "",
-      paymentReference:
-        paymentStatus === "Paid"
-          ? paymentReference.trim().toUpperCase()
-          : paymentStatus === "Waived"
-            ? paymentReference.trim().toUpperCase() || `WAIVED-${cosNumber.toUpperCase()}`
-            : paymentReference.trim().toUpperCase(),
+      amountPaidGbp,
+      outstandingBalanceGbp,
+      selectedFeeIds,
+      feeLineItems: dynamicFeeResult.lineItems,
+      paymentMethodId: selectedMethod?.id || "",
+      paymentMethod: selectedMethod?.name || "",
+      paymentReference: paymentReference.trim().toUpperCase(),
       payerName: payerName.trim(),
       cardLast4: isCard ? sanitizeCardLast4(cardLast4) : "",
       paymentNotes: paymentNotes.trim(),
+      proofUrl: proofUrl.trim(),
+      proofFileName: proofFileName.trim(),
+      proofPublicId,
+      proofStatus,
+      rejectionReason: paymentStatus === "Failed" ? rejectionReason.trim() : "",
     });
 
     if (!parsed.success) {
@@ -293,11 +452,39 @@ export function CosView() {
         await updateCosAllocation(editingCos.id, parsed.data, actor);
         pushToast("success", `Updated CoS ${parsed.data.cosNumber}.`);
       } else {
-        await createCosAllocation(parsed.data, actor);
+        const createdId = await createCosAllocation(parsed.data, actor);
+        if (proofUrl.trim() && paymentStatus === "Pending" && selectedMethod) {
+          await submitCosPaymentSubmission(
+            {
+              cosId: createdId,
+              cosNumber: parsed.data.cosNumber,
+              workerId: parsed.data.workerId,
+              workerName: parsed.data.workerName,
+              paymentMethodId: selectedMethod.id,
+              paymentMethodName: selectedMethod.name,
+              paymentReference:
+                parsed.data.paymentReference ||
+                generateCosPaymentReference(parsed.data.cosNumber),
+              payerName: parsed.data.payerName || actor.name,
+              cardLast4: parsed.data.cardLast4,
+              proofUrl: proofUrl.trim(),
+              proofFileName: proofFileName.trim() || "payment-receipt",
+              proofPublicId,
+              feeLineItems: dynamicFeeResult.lineItems,
+              selectedFeeIds,
+              durationYears,
+              totalPayableGbp: totalDueGbp,
+              submissionNote: parsed.data.paymentNotes,
+            },
+            actor
+          ).catch(() => {});
+        }
         const payLabel =
           parsed.data.paymentStatus === "Paid"
             ? ` (Paid ${formatCurrencyGbp(parsed.data.paymentAmountGbp)})`
-            : "";
+            : proofUrl.trim()
+              ? " (Proof submitted for review)"
+              : "";
         pushToast("success", `Allocated CoS ${parsed.data.cosNumber}${payLabel}.`);
       }
       setModalOpen(false);
@@ -411,7 +598,7 @@ export function CosView() {
         if (typeFilter !== "All" && c.cosType !== typeFilter) return false;
         if (statusFilter !== "All" && c.status !== statusFilter) return false;
         if (paymentFilter !== "All") {
-          const resolvedPay = resolveCosPayment(c);
+          const resolvedPay = resolveCosPayment(c, normalizedPaymentConfig);
           if (resolvedPay.paymentStatus !== paymentFilter) return false;
         }
         if (branchFilter !== "All" && c.branch !== branchFilter) return false;
@@ -426,8 +613,8 @@ export function CosView() {
             return (a.salaryGbp - b.salaryGbp) * dir;
           case "paymentAmountGbp":
             return (
-              (resolveCosPayment(a).totalAmountGbp -
-                resolveCosPayment(b).totalAmountGbp) *
+              (resolveCosPayment(a, normalizedPaymentConfig).totalAmountGbp -
+                resolveCosPayment(b, normalizedPaymentConfig).totalAmountGbp) *
               dir
             );
           case "status":
@@ -468,7 +655,16 @@ export function CosView() {
           </p>
         </div>
 
-        <div className="grid w-full grid-cols-2 gap-2.5 sm:flex sm:w-auto sm:items-center sm:gap-2.5 shrink-0">
+        <div className="grid w-full grid-cols-2 gap-2.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-2.5 shrink-0">
+          {permissions.canManageSettings && (
+            <Link
+              href="/settings?tab=fees"
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 whitespace-nowrap"
+            >
+              <Settings2 className="h-4 w-4 shrink-0 text-[#d4af37]" />
+              Fee Rules
+            </Link>
+          )}
           {permissions.canAdjustQuota && (
             <button
               type="button"
@@ -489,7 +685,7 @@ export function CosView() {
             <button
               type="button"
               onClick={() => openCreateModal()}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#1a365d] px-4 text-xs font-semibold text-white shadow-xs transition hover:bg-[#13294b] whitespace-nowrap"
+              className="col-span-2 inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#1a365d] px-4 text-xs font-semibold text-white shadow-xs transition hover:bg-[#13294b] whitespace-nowrap sm:col-span-1"
             >
               <Plus className="h-4 w-4 shrink-0 text-[#d4af37]" />
               Allocate CoS
@@ -497,6 +693,49 @@ export function CosView() {
           )}
         </div>
       </div>
+
+      {/* Sub-Navigation Tabs: Allocations vs Payments & Verification Ledger */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xs">
+        <div className="grid grid-cols-2 gap-1.5 sm:inline-flex">
+          <button
+            type="button"
+            onClick={() => setActiveTab("allocations")}
+            className={`inline-flex h-9 items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition whitespace-nowrap ${
+              activeTab === "allocations"
+                ? "bg-[#1a365d] text-white shadow-xs"
+                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            }`}
+          >
+            <Award className="h-3.5 w-3.5 text-[#d4af37]" />
+            CoS Allocations ({cosAllocations.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("ledger")}
+            className={`inline-flex h-9 items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition whitespace-nowrap ${
+              activeTab === "ledger"
+                ? "bg-[#1a365d] text-white shadow-xs"
+                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            }`}
+          >
+            <Receipt className="h-3.5 w-3.5 text-[#d4af37]" />
+            <span>Payments &amp; Verification</span>
+            {pendingReviewCount > 0 && (
+              <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-[#1a365d] tabular-nums">
+                {pendingReviewCount}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {activeTab === "ledger" ? (
+        <CosLedgerTab
+          onSelectCos={(target) => setPaymentTarget(target)}
+          onToast={pushToast}
+        />
+      ) : (
+        <>
 
       {/* Quota & Payment Summary Cards */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
@@ -577,7 +816,8 @@ export function CosView() {
             <span className="text-xs font-medium text-slate-500">paid</span>
           </div>
           <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
-            {paymentSummary.pendingCount} pending ({formatCurrencyGbp(paymentSummary.totalPendingGbp)})
+            Bal {formatCurrencyGbp(paymentSummary.totalOutstandingGbp)}
+            {pendingReviewCount > 0 ? ` · ${pendingReviewCount} proof review` : ""}
           </p>
         </div>
       </div>
@@ -723,7 +963,11 @@ export function CosView() {
                 <tbody className="divide-y divide-slate-100">
                   {paginated.map((c) => {
                     const days = getDaysUntilExpiry(c.expiryDate);
-                    const pay = resolveCosPayment(c);
+                    const pay = resolveCosPayment(c, normalizedPaymentConfig);
+                    const needsVerify =
+                      permissions.canVerifyCosPayments &&
+                      pay.paymentStatus === "Pending" &&
+                      pay.proofStatus === "Pending Review";
                     return (
                       <tr key={c.id} className="hover:bg-slate-50/80">
                         <td className="px-4 py-3.5 font-mono font-bold text-[#1a365d]">
@@ -749,7 +993,7 @@ export function CosView() {
                           {formatCurrencyGbp(c.salaryGbp)}
                         </td>
                         <td className="px-4 py-3.5">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-semibold text-slate-900 tabular-nums">
                               {formatCurrencyGbp(pay.totalAmountGbp)}
                             </span>
@@ -758,7 +1002,19 @@ export function CosView() {
                               dot={false}
                               className="px-2 py-0 text-[10px]"
                             />
+                            {pay.proofStatus !== "Not Submitted" && (
+                              <StatusBadge
+                                label={pay.proofStatus}
+                                dot={false}
+                                className="px-2 py-0 text-[10px]"
+                              />
+                            )}
                           </div>
+                          {pay.outstandingBalanceGbp > 0 && (
+                            <div className="mt-0.5 text-[10px] font-medium text-amber-700 tabular-nums">
+                              Outstanding: {formatCurrencyGbp(pay.outstandingBalanceGbp)}
+                            </div>
+                          )}
                           {pay.paymentReference && (
                             <div className="mt-0.5 font-mono text-[10px] text-slate-500">
                               {pay.paymentReference}
@@ -791,15 +1047,26 @@ export function CosView() {
                             >
                               <Eye className="h-4 w-4" />
                             </button>
-                            {permissions.canManageCos && pay.paymentStatus === "Pending" ? (
+                            {needsVerify ? (
+                              <button
+                                type="button"
+                                onClick={() => setPaymentTarget(c)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-700 whitespace-nowrap"
+                                title={`Verify payment proof for CoS ${c.cosNumber}`}
+                              >
+                                <ShieldCheck className="h-3 w-3" />
+                                Verify
+                              </button>
+                            ) : pay.paymentStatus === "Pending" ||
+                              pay.paymentStatus === "Failed" ? (
                               <button
                                 type="button"
                                 onClick={() => setPaymentTarget(c)}
                                 className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
-                                title={`Pay CoS ${c.cosNumber}`}
+                                title={`Submit payment or proof for CoS ${c.cosNumber}`}
                               >
                                 <CreditCard className="h-3 w-3" />
-                                Pay
+                                Pay / Proof
                               </button>
                             ) : (
                               <button
@@ -857,7 +1124,7 @@ export function CosView() {
 
             <div className="divide-y divide-slate-200 md:hidden">
               {paginated.map((c) => {
-                const pay = resolveCosPayment(c);
+                const pay = resolveCosPayment(c, normalizedPaymentConfig);
                 return (
                   <div key={c.id} className="p-4 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
@@ -875,7 +1142,7 @@ export function CosView() {
                       <span className="font-medium text-slate-900">{formatDate(c.expiryDate)}</span>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-xs">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold text-slate-900 tabular-nums">
                           {formatCurrencyGbp(pay.totalAmountGbp)}
                         </span>
@@ -884,20 +1151,25 @@ export function CosView() {
                           dot={false}
                           className="px-2 py-0 text-[10px]"
                         />
+                        {pay.outstandingBalanceGbp > 0 && (
+                          <span className="text-[10px] font-medium text-amber-700 tabular-nums">
+                            Bal: {formatCurrencyGbp(pay.outstandingBalanceGbp)}
+                          </span>
+                        )}
                       </div>
                       <button
                         type="button"
                         onClick={() => setPaymentTarget(c)}
                         className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${
-                          permissions.canManageCos && pay.paymentStatus === "Pending"
+                          pay.paymentStatus === "Pending" || pay.paymentStatus === "Failed"
                             ? "bg-emerald-700 text-white"
                             : "border border-slate-200 bg-white text-[#1a365d]"
                         }`}
                       >
-                        {permissions.canManageCos && pay.paymentStatus === "Pending" ? (
+                        {pay.paymentStatus === "Pending" || pay.paymentStatus === "Failed" ? (
                           <>
                             <CreditCard className="h-3 w-3" />
-                            Pay CoS
+                            Pay / Proof
                           </>
                         ) : (
                           <>
@@ -953,6 +1225,8 @@ export function CosView() {
           onPageSizeChange={setPageSize}
         />
       </div>
+        </>
+      )}
 
       {/* Add / Edit CoS Modal */}
       <Modal
@@ -1098,75 +1372,27 @@ export function CosView() {
               />
             </div>
           </div>
-          {/* CoS Issuance Payment & UKVI Fees Section */}
+          {/* Dynamic Admin-Configured CoS Fees & Payment Section */}
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-[#1a365d]">
                 <CreditCard className="h-4 w-4 text-[#d4af37]" />
-                CoS Issuance Payment &amp; UKVI Fees
+                Applicable CoS Fees &amp; Payment Options
               </div>
               <span className="text-sm font-bold text-[#1a365d] tabular-nums">
-                Total: {formatCurrencyGbp(paymentStatus === "Waived" ? 0 : feeBreakdown.totalAmountGbp)}
+                Total Payable: {formatCurrencyGbp(dynamicFeeResult.totalPayableGbp)}
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">
-                  CoS Fee Tier
+                  Sponsorship Duration (Years)
                 </label>
                 <select
-                  value={feeTier}
-                  onChange={(e) => setFeeTier(e.target.value as CosFeeTier)}
+                  value={durationYears}
+                  onChange={(e) => setDurationYears(Number(e.target.value))}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
-                >
-                  {COS_FEE_TIERS.map((tier) => (
-                    <option key={tier} value={tier}>
-                      {tier}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {feeTier === "Custom" && (
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Custom CoS Fee (£)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={customCosFeeGbp}
-                    onChange={(e) => setCustomCosFeeGbp(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs tabular-nums"
-                  />
-                </div>
-              )}
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Sponsor Size (ISC)
-                </label>
-                <select
-                  value={sponsorSize}
-                  onChange={(e) => setSponsorSize(e.target.value as CosSponsorSize)}
-                  disabled={iscExempt}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs disabled:bg-slate-100"
-                >
-                  {COS_SPONSOR_SIZES.map((sz) => (
-                    <option key={sz} value={sz}>
-                      {sz} ({sz === "Medium / Large" ? "£1,320/yr" : "£364/yr"})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Sponsorship Years
-                </label>
-                <select
-                  value={iscDurationYears}
-                  onChange={(e) => setIscDurationYears(Number(e.target.value))}
-                  disabled={iscExempt}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs disabled:bg-slate-100"
                 >
                   {[1, 2, 3, 4, 5].map((y) => (
                     <option key={y} value={y}>
@@ -1175,135 +1401,239 @@ export function CosView() {
                   ))}
                 </select>
               </div>
-            </div>
 
-            <div className="flex flex-wrap gap-4 text-xs text-slate-700">
-              <label className="inline-flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={iscExempt}
-                  onChange={(e) => setIscExempt(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-[#1a365d]"
-                />
-                ISC Exempt Route / SOC
-              </label>
-              <label className="inline-flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={priorityService}
-                  onChange={(e) => setPriorityService(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-[#1a365d]"
-                />
-                Priority Service (+{formatCurrencyGbp(COS_PRIORITY_FEE_GBP)})
-              </label>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 border-t border-slate-200 pt-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">
-                  Payment Action / Status
+                  Payment Status
                 </label>
                 <select
                   value={paymentStatus}
                   onChange={(e) => setPaymentStatus(e.target.value as CosPaymentStatus)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
                 >
-                  {COS_PAYMENT_STATUSES.map((st) => (
-                    <option key={st} value={st}>
-                      {st === "Pending"
-                        ? "Pending (Pay Later)"
-                        : st === "Paid"
-                          ? "Paid (Pay & Confirm Now)"
-                          : st === "Waived"
-                            ? "Waived / Fee Exempt"
-                            : "Refunded"}
+                  <option value="Pending">Pending (Awaiting Payment / Verification)</option>
+                  {permissions.canVerifyCosPayments && (
+                    <>
+                      <option value="Paid">Paid (Requires Verified Confirmation)</option>
+                      <option value="Failed">Failed</option>
+                      <option value="Refunded">Refunded</option>
+                    </>
+                  )}
+                </select>
+              </div>
+            </div>
+
+            {optionalFeeItems.length > 0 && (
+              <div className="flex flex-wrap gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs">
+                <span className="font-semibold text-slate-600">Optional Fee Items:</span>
+                {optionalFeeItems.map((fee) => (
+                  <label key={fee.id} className="inline-flex cursor-pointer items-center gap-1.5 text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={selectedFeeIds.includes(fee.id)}
+                      onChange={() =>
+                        setSelectedFeeIds((prev) =>
+                          prev.includes(fee.id)
+                            ? prev.filter((x) => x !== fee.id)
+                            : [...prev, fee.id]
+                        )
+                      }
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-[#1a365d]"
+                    />
+                    <span>
+                      {fee.name} ({formatCurrencyGbp(fee.amountGbp)}
+                      {fee.perYear ? "/yr" : ""})
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+
+            {/* Dynamic Line Item Breakdown */}
+            <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11px] space-y-1 tabular-nums">
+              {dynamicFeeResult.lineItems.map((li) => (
+                <div key={li.feeId} className="flex items-center justify-between text-slate-700">
+                  <span>
+                    {li.name}
+                    {li.perYear ? ` (${li.quantity} yr × ${formatCurrencyGbp(li.unitAmountGbp)})` : ""}
+                  </span>
+                  <strong className="text-slate-900">{formatCurrencyGbp(li.totalGbp)}</strong>
+                </div>
+              ))}
+            </div>
+
+            {/* Payment Method & Instructions */}
+            <div className="grid grid-cols-1 gap-3 border-t border-slate-200 pt-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Payment Method
+                </label>
+                <select
+                  value={paymentMethodId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setPaymentMethodId(nextId);
+                    const nextM = activePaymentMethods.find((m) => m.id === nextId);
+                    if (nextM && (!paymentReference || /^(BACS|CARD|ACCT|PAY)-/.test(paymentReference))) {
+                      setPaymentReference(
+                        generateCosPaymentReference(cosNumber, undefined, nextM.referencePrefix)
+                      );
+                    }
+                  }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  {activePaymentMethods.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.methodType})
                     </option>
                   ))}
                 </select>
               </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Payment Reference
+                </label>
+                <div className="flex gap-1.5">
+                  <input
+                    value={paymentReference}
+                    onChange={(e) => setPaymentReference(e.target.value)}
+                    placeholder="PAY-..."
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs uppercase"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPaymentReference(
+                        generateCosPaymentReference(
+                          cosNumber,
+                          undefined,
+                          selectedMethod?.referencePrefix || "PAY"
+                        )
+                      )
+                    }
+                    title="Generate Reference"
+                    className="inline-flex shrink-0 items-center rounded-lg border border-slate-300 bg-white px-2.5 text-slate-600 hover:bg-slate-100"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
 
-              {paymentStatus === "Paid" && (
-                <>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Payment Method *
-                    </label>
-                    <select
-                      value={paymentMethod}
-                      onChange={(e) =>
-                        setPaymentMethod(e.target.value as CosPaymentMethod)
-                      }
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-                    >
-                      <option value="">— Select Payment Method —</option>
-                      {COS_PAYMENT_METHODS.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      UKVI Payment Reference *
-                    </label>
-                    <div className="flex gap-1.5">
-                      <input
-                        value={paymentReference}
-                        onChange={(e) => setPaymentReference(e.target.value)}
-                        placeholder="UKVI-PAY-..."
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs uppercase"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPaymentReference(generateCosPaymentReference(cosNumber))
-                        }
-                        title="Generate Reference"
-                        className="inline-flex shrink-0 items-center rounded-lg border border-slate-300 bg-white px-2.5 text-slate-600 hover:bg-slate-100"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Payer / Card Last 4 (Optional)
-                    </label>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      <input
-                        value={payerName}
-                        onChange={(e) => setPayerName(e.target.value)}
-                        placeholder="Payer name"
-                        className="col-span-2 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
-                      />
-                      <input
-                        value={cardLast4}
-                        maxLength={4}
-                        inputMode="numeric"
-                        onChange={(e) => setCardLast4(sanitizeCardLast4(e.target.value))}
-                        placeholder="Last 4"
-                        className="rounded-lg border border-slate-300 bg-white px-2 py-2 font-mono text-xs tabular-nums"
-                      />
-                    </div>
-                  </div>
-                </>
+            {selectedMethod && (
+              <div className="rounded-lg border border-[#1a365d]/15 bg-white p-2.5 text-[11px] text-slate-600 space-y-1">
+                <div className="flex items-center justify-between font-semibold text-[#1a365d]">
+                  <span className="inline-flex items-center gap-1">
+                    <Info className="h-3 w-3 text-[#d4af37]" />
+                    {selectedMethod.name} Instructions
+                  </span>
+                  <span className="text-[10px] text-slate-500">
+                    {selectedMethod.requiresProof ? "Proof Required" : "Proof Optional"}
+                  </span>
+                </div>
+                {selectedMethod.instructions && <p>{selectedMethod.instructions}</p>}
+                {selectedMethod.accountDetails && (
+                  <p className="font-mono text-[10px] text-slate-800">{selectedMethod.accountDetails}</p>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <input
+                value={payerName}
+                onChange={(e) => setPayerName(e.target.value)}
+                placeholder="Payer / authorising contact name"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+              />
+              {selectedMethod?.methodType === "Card Payment" ? (
+                <input
+                  value={cardLast4}
+                  maxLength={4}
+                  inputMode="numeric"
+                  onChange={(e) => setCardLast4(sanitizeCardLast4(e.target.value))}
+                  placeholder="Card Last 4 (Optional)"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs tabular-nums"
+                />
+              ) : (
+                <input
+                  value={paymentNotes}
+                  onChange={(e) => setPaymentNotes(e.target.value)}
+                  placeholder="Payment / remittance note (optional)"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                />
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 tabular-nums">
-              <span>
-                CoS Fee: <strong className="text-slate-800">{formatCurrencyGbp(feeBreakdown.cosFeeGbp)}</strong>
-                {" · "}
-                ISC Charge: <strong className="text-slate-800">{formatCurrencyGbp(feeBreakdown.iscFeeGbp)}</strong>
-                {feeBreakdown.priorityFeeGbp > 0
-                  ? ` · Priority: ${formatCurrencyGbp(feeBreakdown.priorityFeeGbp)}`
-                  : ""}
-              </span>
-              {paymentStatus === "Pending" && (
-                <span>You can complete payment now or from the CoS table row.</span>
+            {/* Proof Upload / Receipt Link */}
+            <div className="rounded-lg border border-dashed border-slate-300 bg-white p-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-slate-700">
+                  Attach Proof of Payment / Receipt (Optional)
+                </span>
+                <input
+                  ref={proofInputRef}
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx"
+                  onChange={handleModalProofUpload}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingProof}
+                  onClick={() => proofInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-[#1a365d] hover:bg-slate-100"
+                >
+                  <Upload className="h-3 w-3 text-[#d4af37]" />
+                  {uploadingProof ? "Uploading..." : "Upload Receipt"}
+                </button>
+              </div>
+              <input
+                type="url"
+                value={proofUrl}
+                onChange={(e) => setProofUrl(e.target.value)}
+                placeholder="Or paste verified receipt URL (https://...)"
+                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+              />
+              {proofUrl.trim() && (
+                <div className="flex items-center justify-between text-[11px] text-emerald-800">
+                  <span className="inline-flex items-center gap-1 truncate">
+                    <FileCheck2 className="h-3.5 w-3.5 text-emerald-600" />
+                    {proofFileName || "Proof attached"}
+                  </span>
+                  <a
+                    href={proofUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-0.5 font-semibold text-[#1a365d] hover:underline"
+                  >
+                    View <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
               )}
             </div>
+
+            {permissions.canVerifyCosPayments && paymentStatus === "Paid" && (
+              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900">
+                <input
+                  type="checkbox"
+                  checked={verificationConfirmed}
+                  onChange={(e) => setVerificationConfirmed(e.target.checked)}
+                  className="h-4 w-4 rounded border-emerald-400 text-emerald-700"
+                />
+                <span>
+                  I confirm that payment confirmation / proof has been verified before marking Paid.
+                </span>
+              </label>
+            )}
+
+            {permissions.canVerifyCosPayments && paymentStatus === "Failed" && (
+              <input
+                value={rejectionReason}
+                onChange={(e) => setRejectionReason(e.target.value)}
+                placeholder="Rejection / failure reason (min 3 characters) *"
+                className="w-full rounded-lg border border-rose-300 bg-white px-3 py-2 text-xs"
+              />
+            )}
           </div>
 
           <div>
@@ -1325,7 +1655,7 @@ export function CosView() {
             </button>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || uploadingProof}
               className="rounded-xl bg-[#1a365d] px-5 py-2 text-xs font-semibold text-white hover:bg-[#13294b]"
             >
               {saving
@@ -1333,7 +1663,7 @@ export function CosView() {
                 : editingCos
                   ? "Save CoS"
                   : paymentStatus === "Paid"
-                    ? `Pay & Issue CoS (${formatCurrencyGbp(feeBreakdown.totalAmountGbp)})`
+                    ? `Verify & Issue CoS (${formatCurrencyGbp(dynamicFeeResult.totalPayableGbp)})`
                     : "Create CoS"}
             </button>
           </div>
@@ -1349,7 +1679,7 @@ export function CosView() {
         subtitle={viewCos ? `${viewCos.cosType} Certificate of Sponsorship` : ""}
       >
         {viewCos && (() => {
-          const pay = resolveCosPayment(viewCos);
+          const pay = resolveCosPayment(viewCos, normalizedPaymentConfig);
           return (
             <div className="space-y-4 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
@@ -1445,12 +1775,37 @@ export function CosView() {
                       {pay.paymentReference || "—"}
                     </span>
                   </div>
-                  {viewCos.paidAt && (
                     <div className="flex justify-between gap-2">
-                      <span className="text-slate-500">Recorded On</span>
-                      <span className="text-slate-700">{formatDateTime(viewCos.paidAt)}</span>
+                      <span className="text-slate-500">Outstanding Balance</span>
+                      <span
+                        className={`font-semibold tabular-nums ${
+                          pay.outstandingBalanceGbp > 0
+                            ? "text-amber-700"
+                            : "text-emerald-700"
+                        }`}
+                      >
+                        {formatCurrencyGbp(pay.outstandingBalanceGbp)}
+                      </span>
                     </div>
-                  )}
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Proof Verification</span>
+                      <StatusBadge
+                        label={pay.proofStatus}
+                        dot={false}
+                        className="px-2 py-0 text-[10px]"
+                      />
+                    </div>
+                    {pay.rejectionReason && (
+                      <div className="rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800">
+                        Rejection Reason: {pay.rejectionReason}
+                      </div>
+                    )}
+                    {viewCos.paidAt && (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500">Recorded On</span>
+                        <span className="text-slate-700">{formatDateTime(viewCos.paidAt)}</span>
+                      </div>
+                    )}
                 </div>
               </div>
 
@@ -1475,7 +1830,9 @@ export function CosView() {
                     className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
                   >
                     <Receipt className="h-3.5 w-3.5" />
-                    {pay.paymentStatus === "Paid" ? "View Fee Receipt" : "Record Fee Payment"}
+                    {pay.paymentStatus === "Paid"
+                      ? "View Fee Receipt"
+                      : "Manage Payment & Proof"}
                   </button>
                   {permissions.canManageCos && (
                     <button

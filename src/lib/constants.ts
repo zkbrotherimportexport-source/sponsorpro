@@ -301,6 +301,7 @@ export interface RolePermissions {
   canUploadDocuments: boolean;
   canDeleteDocuments: boolean;
   canManageCos: boolean;
+  canVerifyCosPayments: boolean;
   canAdjustQuota: boolean;
   canCreateApplications: boolean;
   canApproveApplications: boolean;
@@ -319,6 +320,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
     canUploadDocuments: true,
     canDeleteDocuments: true,
     canManageCos: true,
+    canVerifyCosPayments: true,
     canAdjustQuota: true,
     canCreateApplications: true,
     canApproveApplications: true,
@@ -335,6 +337,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
     canUploadDocuments: true,
     canDeleteDocuments: true,
     canManageCos: true,
+    canVerifyCosPayments: false,
     canAdjustQuota: true,
     canCreateApplications: true,
     canApproveApplications: true,
@@ -351,6 +354,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
     canUploadDocuments: true,
     canDeleteDocuments: false,
     canManageCos: false,
+    canVerifyCosPayments: false,
     canAdjustQuota: false,
     canCreateApplications: true,
     canApproveApplications: false,

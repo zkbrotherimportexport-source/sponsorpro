@@ -1,15 +1,18 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   CheckCircle2,
   ClipboardCheck,
   Columns3,
+  CreditCard,
   Edit3,
   FileCheck2,
   Filter,
   Mail,
   Plus,
+  Receipt,
   RotateCcw,
   Table2,
   Trash2,
@@ -17,6 +20,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
+import { CosPaymentModal } from "@/components/cos/CosPaymentModal";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/Badge";
@@ -24,6 +28,11 @@ import { Pagination } from "@/components/ui/Pagination";
 import { SortHeader } from "@/components/ui/SortHeader";
 import { ToastStack, type ToastMessage } from "@/components/ui/Toast";
 import { APPLICATION_STAGES, VISA_TYPES } from "@/lib/constants";
+import {
+  calculateDynamicCosFees,
+  normalizeCosPaymentConfig,
+  resolveCosPayment,
+} from "@/lib/cos-payment";
 import { applicationSchema } from "@/lib/schemas";
 import {
   createApplication,
@@ -31,12 +40,18 @@ import {
   saveAlertLog,
   updateApplication,
 } from "@/lib/firebase/firestore-service";
-import { formatDate, formatDateTime, getFriendlyErrorMessage } from "@/lib/utils";
+import {
+  formatCurrencyGbp,
+  formatDate,
+  formatDateTime,
+  getFriendlyErrorMessage,
+} from "@/lib/utils";
 import type {
   ApplicationChecklist,
   ApplicationPriority,
   ApplicationRecord,
   ApplicationStage,
+  CosAllocation,
   VisaType,
 } from "@/types";
 
@@ -55,12 +70,18 @@ export function ApplicationsView() {
     applications,
     workers,
     cosAllocations,
+    cosPaymentConfig,
     integrationSettings,
     orgSettings,
     syncing,
     syncError,
     globalSearch,
   } = useData();
+
+  const normalizedPaymentConfig = useMemo(
+    () => normalizeCosPaymentConfig(cosPaymentConfig),
+    [cosPaymentConfig]
+  );
 
   const [localSearch, setLocalSearch] = useState("");
   const [stageFilter, setStageFilter] = useState("All");
@@ -75,6 +96,7 @@ export function ApplicationsView() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editingApp, setEditingApp] = useState<ApplicationRecord | null>(null);
   const [reviewApp, setReviewApp] = useState<ApplicationRecord | null>(null);
+  const [paymentCosTarget, setPaymentCosTarget] = useState<CosAllocation | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ApplicationRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -783,8 +805,24 @@ export function ApplicationsView() {
                           <div className="font-semibold text-slate-900">
                             {app.workerName}
                           </div>
-                          <div className="text-[11px] text-slate-500">
-                            CoS: {app.cosNumber || "Pending"} · Officer: {app.assignedOfficer}
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                            <span>CoS: {app.cosNumber || "Pending"} · Officer: {app.assignedOfficer}</span>
+                            {(() => {
+                              const linkedCos = app.cosNumber
+                                ? cosAllocations.find(
+                                    (c) => c.cosNumber === app.cosNumber.trim().toUpperCase()
+                                  )
+                                : undefined;
+                              if (!linkedCos) return null;
+                              const pay = resolveCosPayment(linkedCos, normalizedPaymentConfig);
+                              return (
+                                <StatusBadge
+                                  label={`Fee: ${pay.paymentStatus}`}
+                                  dot={false}
+                                  className="px-1.5 py-0 text-[10px]"
+                                />
+                              );
+                            })()}
                           </div>
                         </td>
                         <td className="px-4 py-3.5">
@@ -1068,6 +1106,77 @@ export function ApplicationsView() {
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
+
+          {/* Applicable CoS Fee & Payment Preview */}
+          {(() => {
+            const matchedCos = cosNumber.trim()
+              ? cosAllocations.find(
+                  (c) => c.cosNumber === cosNumber.trim().toUpperCase()
+                )
+              : undefined;
+            const inferredCosType =
+              appType === "Visa Extension" || appType === "Change of Employment"
+                ? "Undefined"
+                : "Defined";
+            const feeRes = matchedCos
+              ? resolveCosPayment(matchedCos, normalizedPaymentConfig)
+              : null;
+            const estimated = calculateDynamicCosFees(normalizedPaymentConfig, {
+              cosType: matchedCos?.cosType || inferredCosType,
+              durationYears: feeRes?.iscDurationYears || 1,
+              selectedOptionalFeeIds: feeRes?.selectedFeeIds || [],
+            });
+            const displayItems = feeRes?.feeLineItems.length
+              ? feeRes.feeLineItems
+              : estimated.lineItems;
+            const totalPayable = feeRes ? feeRes.totalAmountGbp : estimated.totalPayableGbp;
+
+            return (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-semibold text-[#1a365d]">
+                    <CreditCard className="h-3.5 w-3.5 text-[#d4af37]" />
+                    {matchedCos
+                      ? `Linked CoS ${matchedCos.cosNumber} Fee Summary`
+                      : `Estimated CoS Fee Schedule (${inferredCosType})`}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {feeRes && <StatusBadge label={feeRes.paymentStatus} dot={false} />}
+                    <span className="font-bold text-[#1a365d] tabular-nums">
+                      Payable: {formatCurrencyGbp(totalPayable)}
+                    </span>
+                  </div>
+                </div>
+                <div className="space-y-1 text-[11px] text-slate-600 tabular-nums">
+                  {displayItems.map((item) => (
+                    <div key={item.feeId} className="flex justify-between gap-2">
+                      <span>
+                        {item.name}
+                        {item.perYear ? ` (${item.quantity} yr)` : ""}
+                      </span>
+                      <span className="font-medium text-slate-800">
+                        {formatCurrencyGbp(item.totalGbp)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2 text-[11px] text-slate-500">
+                  <span>
+                    Accepted Methods:{" "}
+                    {normalizedPaymentConfig.paymentMethods
+                      .filter((m) => m.active)
+                      .map((m) => m.name)
+                      .join(" · ") || "Configured by Admin"}
+                  </span>
+                  {feeRes && feeRes.outstandingBalanceGbp > 0 && (
+                    <span className="font-semibold text-amber-700 tabular-nums">
+                      Outstanding: {formatCurrencyGbp(feeRes.outstandingBalanceGbp)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
             <div className="flex flex-wrap justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -1187,6 +1296,108 @@ export function ApplicationsView() {
                 })}
               </div>
             </div>
+
+            {/* CoS Fee Breakdown, Payment Status & Balance Integration */}
+            {(() => {
+              const linkedCos = reviewApp.cosNumber
+                ? cosAllocations.find(
+                    (c) => c.cosNumber === reviewApp.cosNumber.trim().toUpperCase()
+                  )
+                : undefined;
+              const inferredCosType =
+                reviewApp.applicationType === "Visa Extension" ||
+                reviewApp.applicationType === "Change of Employment"
+                  ? "Undefined"
+                  : "Defined";
+
+              if (!linkedCos) {
+                const est = calculateDynamicCosFees(normalizedPaymentConfig, {
+                  cosType: inferredCosType,
+                  durationYears: 1,
+                });
+                return (
+                  <div className="flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <div className="font-semibold text-amber-900">
+                        No CoS Linked Yet · Estimated Fee {formatCurrencyGbp(est.totalPayableGbp)}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-amber-800">
+                        Allocate {inferredCosType === "Undefined" ? "an" : "a"} {inferredCosType} CoS to submit fee payment &amp; upload proof.
+                      </div>
+                    </div>
+                    <Link
+                      href={`/cos?action=new&workerId=${reviewApp.workerId}`}
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#1a365d] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#13294b]"
+                    >
+                      <Receipt className="h-3.5 w-3.5 text-[#d4af37]" />
+                      Allocate CoS
+                    </Link>
+                  </div>
+                );
+              }
+
+              const pay = resolveCosPayment(linkedCos, normalizedPaymentConfig);
+              return (
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-bold text-[#1a365d]">
+                        CoS {linkedCos.cosNumber} Fees
+                      </span>
+                      <StatusBadge label={pay.paymentStatus} dot={false} />
+                      <StatusBadge
+                        label={`Proof: ${pay.proofStatus}`}
+                        dot={false}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentCosTarget(linkedCos)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold ${
+                        pay.paymentStatus === "Pending" || pay.paymentStatus === "Failed"
+                          ? "bg-emerald-700 text-white hover:bg-emerald-800"
+                          : "border border-slate-300 bg-white text-[#1a365d] hover:bg-slate-50"
+                      }`}
+                    >
+                      <CreditCard className="h-3.5 w-3.5" />
+                      {pay.paymentStatus === "Paid"
+                        ? "View Payment & Receipt"
+                        : permissions.canVerifyCosPayments &&
+                            pay.proofStatus === "Pending Review"
+                          ? "Verify Payment Proof"
+                          : "Submit Payment / Proof"}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-50 px-3 py-2 text-[11px] tabular-nums">
+                    <div>
+                      <span className="text-slate-500">Total Payable: </span>
+                      <strong className="text-slate-900">
+                        {formatCurrencyGbp(pay.totalAmountGbp)}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Paid: </span>
+                      <strong className="text-emerald-700">
+                        {formatCurrencyGbp(pay.amountPaidGbp)}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Outstanding: </span>
+                      <strong
+                        className={
+                          pay.outstandingBalanceGbp > 0
+                            ? "text-amber-700"
+                            : "text-slate-700"
+                        }
+                      >
+                        {formatCurrencyGbp(pay.outstandingBalanceGbp)}
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Compliance Checklist */}
             <div>
@@ -1370,6 +1581,13 @@ export function ApplicationsView() {
           </div>
         )}
       </Modal>
+
+      <CosPaymentModal
+        open={Boolean(paymentCosTarget)}
+        cos={paymentCosTarget}
+        onClose={() => setPaymentCosTarget(null)}
+        onSuccess={(msg) => pushToast("success", msg)}
+      />
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

@@ -96,13 +96,27 @@ export type CosStatus =
   | "Expired"
   | "Withdrawn";
 
-export type CosPaymentStatus = "Pending" | "Paid" | "Waived" | "Refunded";
+export type CosPaymentStatus = "Pending" | "Paid" | "Failed" | "Refunded";
 
-export type CosPaymentMethod =
-  | "GOV.UK Pay (Card)"
-  | "Corporate Card"
-  | "BACS / Bank Transfer"
-  | "Sponsor Credit Account";
+export type ProofVerificationStatus =
+  | "Not Submitted"
+  | "Pending Review"
+  | "Verified"
+  | "Rejected";
+
+export type CosFeeCategory =
+  | "Base CoS Fee"
+  | "Per-Year Surcharge"
+  | "Optional Service"
+  | "Admin / Processing";
+
+export type CosPaymentMethodType =
+  | "Bank Transfer"
+  | "Card Payment"
+  | "Portal / Account"
+  | "Other";
+
+export type CosPaymentMethod = string;
 
 export type CosSponsorSize = "Small / Charitable" | "Medium / Large";
 
@@ -110,6 +124,87 @@ export type CosFeeTier =
   | "Worker / GBM (£525)"
   | "Temporary / Seasonal (£55)"
   | "Custom";
+
+export interface ConfigurableFeeItem {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  category: CosFeeCategory;
+  amountGbp: number;
+  appliesToCosType: "All" | "Defined" | "Undefined";
+  perYear: boolean;
+  optional: boolean;
+  active: boolean;
+  sortOrder: number;
+}
+
+export interface ConfigurablePaymentMethod {
+  id: string;
+  name: string;
+  methodType: CosPaymentMethodType;
+  instructions: string;
+  accountDetails: string;
+  referencePrefix: string;
+  requiresProof: boolean;
+  active: boolean;
+}
+
+export interface CosPaymentConfigSettings {
+  currency: "GBP";
+  requireAdminVerificationForPaid: boolean;
+  receiptIssuerNote: string;
+  feeItems: ConfigurableFeeItem[];
+  paymentMethods: ConfigurablePaymentMethod[];
+  updatedAt: string;
+}
+
+export interface CosFeeLineItem {
+  feeId: string;
+  name: string;
+  category: CosFeeCategory;
+  unitAmountGbp: number;
+  quantity: number;
+  totalGbp: number;
+  perYear: boolean;
+  optional: boolean;
+}
+
+export interface CosPaymentTransaction {
+  id: string;
+  cosId: string;
+  cosNumber: string;
+  applicationId?: string;
+  applicationRef?: string;
+  workerId?: string;
+  workerName?: string;
+  receiptNumber: string;
+  paymentReference: string;
+  paymentMethodId: string;
+  paymentMethodName: string;
+  paymentStatus: CosPaymentStatus;
+  proofStatus: ProofVerificationStatus;
+  proofUrl: string;
+  proofFileName: string;
+  proofPublicId?: string;
+  feeLineItems: CosFeeLineItem[];
+  totalPayableGbp: number;
+  amountPaidGbp: number;
+  outstandingBalanceGbp: number;
+  payerName: string;
+  cardLast4?: string;
+  submissionNote: string;
+  verificationNote: string;
+  rejectionReason?: string;
+  verificationConfirmed: boolean;
+  submittedBy: string;
+  submittedByName: string;
+  submittedAt: string;
+  verifiedBy?: string;
+  verifiedByName?: string;
+  verifiedAt?: string;
+  updatedAt: string;
+}
 
 export interface CosAllocation {
   id: string;
@@ -140,11 +235,27 @@ export interface CosAllocation {
   iscFeeGbp?: number;
   priorityFeeGbp?: number;
   paymentAmountGbp?: number;
+  amountPaidGbp?: number;
+  outstandingBalanceGbp?: number;
+  selectedFeeIds?: string[];
+  feeLineItems?: CosFeeLineItem[];
+  paymentMethodId?: string;
   paymentMethod?: CosPaymentMethod | "";
   paymentReference?: string;
   payerName?: string;
   cardLast4?: string;
   paymentNotes?: string;
+  proofUrl?: string;
+  proofFileName?: string;
+  proofPublicId?: string;
+  proofStatus?: ProofVerificationStatus;
+  verificationNote?: string;
+  rejectionReason?: string;
+  verifiedBy?: string;
+  verifiedByName?: string;
+  verifiedAt?: string;
+  latestTransactionId?: string;
+  receiptNumber?: string;
   paidAt?: string;
   paidBy?: string;
   paidByName?: string;

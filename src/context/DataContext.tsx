@@ -18,11 +18,17 @@ import {
   sanitizeOrgSettings,
   sanitizeQuotaSettings,
 } from "@/lib/constants";
+import {
+  DEFAULT_COS_PAYMENT_CONFIG,
+  normalizeCosPaymentConfig,
+} from "@/lib/cos-payment";
 import type {
   AlertRecord,
   ApplicationRecord,
   AuditLog,
   CosAllocation,
+  CosPaymentConfigSettings,
+  CosPaymentTransaction,
   IntegrationSettings,
   OrgSettings,
   QuotaSettings,
@@ -35,6 +41,7 @@ interface DataContextValue {
   workers: Worker[];
   documents: WorkerDocument[];
   cosAllocations: CosAllocation[];
+  cosTransactions: CosPaymentTransaction[];
   applications: ApplicationRecord[];
   alerts: AlertRecord[];
   auditLogs: AuditLog[];
@@ -42,6 +49,7 @@ interface DataContextValue {
   orgSettings: OrgSettings;
   quotaSettings: QuotaSettings;
   integrationSettings: IntegrationSettings;
+  cosPaymentConfig: CosPaymentConfigSettings;
   syncing: boolean;
   syncError: string | null;
   globalSearch: string;
@@ -56,6 +64,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [workers, setWorkers] = useState<Worker[]>([]);
   const [documents, setDocuments] = useState<WorkerDocument[]>([]);
   const [cosAllocations, setCosAllocations] = useState<CosAllocation[]>([]);
+  const [cosTransactions, setCosTransactions] = useState<CosPaymentTransaction[]>([]);
   const [applications, setApplications] = useState<ApplicationRecord[]>([]);
   const [alerts, setAlerts] = useState<AlertRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
@@ -64,6 +73,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [quotaSettings, setQuotaSettings] = useState<QuotaSettings>(DEFAULT_QUOTA_SETTINGS);
   const [integrationSettings, setIntegrationSettings] = useState<IntegrationSettings>(
     DEFAULT_INTEGRATION_SETTINGS
+  );
+  const [cosPaymentConfig, setCosPaymentConfig] = useState<CosPaymentConfigSettings>(
+    DEFAULT_COS_PAYMENT_CONFIG
   );
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -81,6 +93,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setWorkers([]);
       setDocuments([]);
       setCosAllocations([]);
+      setCosTransactions([]);
       setApplications([]);
       setAlerts([]);
       setAuditLogs([]);
@@ -144,6 +157,14 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         setCosAllocations,
         handleErr
       ),
+      subscribeCollection<CosPaymentTransaction>(
+        "cosTransactions",
+        "submittedAt",
+        setCosTransactions,
+        () => {
+          // Non-fatal if collection rules haven't been updated on remote project yet
+        }
+      ),
       subscribeCollection<ApplicationRecord>(
         "applications",
         "updatedAt",
@@ -198,6 +219,12 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         (data) => setIntegrationSettings(sanitizeIntegrationSettings(data)),
         handleErr
       ),
+      subscribeSettingsDoc<CosPaymentConfigSettings>(
+        "paymentConfig",
+        DEFAULT_COS_PAYMENT_CONFIG,
+        (data) => setCosPaymentConfig(normalizeCosPaymentConfig(data)),
+        () => {}
+      ),
     ];
 
     if (profile.role === "Admin" || profile.role === "Manager") {
@@ -224,6 +251,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         workers,
         documents,
         cosAllocations,
+        cosTransactions,
         applications,
         alerts,
         auditLogs,
@@ -231,6 +259,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         orgSettings,
         quotaSettings,
         integrationSettings,
+        cosPaymentConfig,
         syncing,
         syncError,
         globalSearch,

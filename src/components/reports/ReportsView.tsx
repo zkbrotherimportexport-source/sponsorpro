@@ -20,7 +20,12 @@ import { exportReportToExcel } from "@/lib/exports/excel";
 import { exportReportToPdf } from "@/lib/exports/pdf";
 import { writeAuditLog } from "@/lib/firebase/firestore-service";
 import { BRANCHES } from "@/lib/constants";
-import { resolveCosPayment, summarizeCosPayments } from "@/lib/cos-payment";
+import {
+  normalizeCosPaymentConfig,
+  resolveCosPayment,
+  summarizeCosPayments,
+  summarizeCosTransactions,
+} from "@/lib/cos-payment";
 import {
   formatCurrencyGbp,
   formatDate,
@@ -28,14 +33,17 @@ import {
   getDaysUntilExpiry,
   getFriendlyErrorMessage,
 } from "@/lib/utils";
+import type { CosPaymentTransaction } from "@/types";
 
-type ReportType = "workers" | "cos" | "applications" | "documents" | "audit";
+type ReportType = "workers" | "cos" | "payments" | "applications" | "documents" | "audit";
 
 export function ReportsView() {
   const { actor, permissionError } = useAuth();
   const {
     workers,
     cosAllocations,
+    cosTransactions,
+    cosPaymentConfig,
     applications,
     documents,
     auditLogs,
@@ -43,6 +51,11 @@ export function ReportsView() {
     syncError,
     globalSearch,
   } = useData();
+
+  const normalizedPaymentConfig = useMemo(
+    () => normalizeCosPaymentConfig(cosPaymentConfig),
+    [cosPaymentConfig]
+  );
 
   const [reportType, setReportType] = useState<ReportType>("workers");
   const [branchFilter, setBranchFilter] = useState("All");
@@ -134,7 +147,7 @@ export function ReportsView() {
     }
 
     if (reportType === "cos") {
-      const paymentSummary = summarizeCosPayments(cosAllocations);
+      const paymentSummary = summarizeCosPayments(cosAllocations, normalizedPaymentConfig);
       const rows = cosAllocations
         .filter((c) => {
           if (branchFilter !== "All" && c.branch !== branchFilter) return false;
@@ -145,7 +158,7 @@ export function ReportsView() {
           return true;
         })
         .map((c) => {
-          const pay = resolveCosPayment(c);
+          const pay = resolveCosPayment(c, normalizedPaymentConfig);
           return {
             cells: [
               c.cosNumber,
@@ -155,6 +168,7 @@ export function ReportsView() {
               c.branch,
               formatCurrencyGbp(c.salaryGbp),
               formatCurrencyGbp(pay.totalAmountGbp),
+              formatCurrencyGbp(pay.outstandingBalanceGbp),
               pay.paymentStatus,
               formatDate(c.issueDate),
               formatDate(c.expiryDate),
@@ -167,7 +181,7 @@ export function ReportsView() {
 
       return {
         title: "Certificate of Sponsorship (CoS) Allocation & Payment Report",
-        subtitle: `Allocation year ${quotaSettings.allocationYear} · Defined Cap ${quotaSettings.definedQuotaTotal} / Undefined Cap ${quotaSettings.undefinedQuotaTotal} · Fees Paid ${formatCurrencyGbp(paymentSummary.totalPaidGbp)}`,
+        subtitle: `Allocation year ${quotaSettings.allocationYear} · Paid ${formatCurrencyGbp(paymentSummary.totalPaidGbp)} · Outstanding ${formatCurrencyGbp(paymentSummary.totalOutstandingGbp)}`,
         columns: [
           "CoS #",
           "Type",
@@ -176,6 +190,7 @@ export function ReportsView() {
           "Branch",
           "Salary",
           "Fee Total",
+          "Balance",
           "Payment",
           "Issued",
           "Expiry",
@@ -189,12 +204,121 @@ export function ReportsView() {
             value: `${cosAllocations.filter((c) => c.cosType === "Defined" && ["Assigned", "Used"].includes(c.status)).length}/${quotaSettings.definedQuotaTotal}`,
           },
           {
-            label: "Undefined Used",
-            value: `${cosAllocations.filter((c) => c.cosType === "Undefined" && ["Assigned", "Used"].includes(c.status)).length}/${quotaSettings.undefinedQuotaTotal}`,
-          },
-          {
             label: "Fees Paid (GBP)",
             value: formatCurrencyGbp(paymentSummary.totalPaidGbp),
+          },
+          {
+            label: "Outstanding (GBP)",
+            value: formatCurrencyGbp(paymentSummary.totalOutstandingGbp),
+          },
+        ],
+      };
+    }
+
+    if (reportType === "payments") {
+      const representedCosIds = new Set(cosTransactions.map((t) => t.cosId));
+      const fallbackEntries: CosPaymentTransaction[] = [];
+      for (const c of cosAllocations) {
+        if (representedCosIds.has(c.id)) continue;
+        const pay = resolveCosPayment(c, normalizedPaymentConfig);
+        if (
+          !pay.paymentReference &&
+          !pay.proofUrl &&
+          pay.paymentStatus === "Pending" &&
+          pay.totalAmountGbp === 0
+        ) {
+          continue;
+        }
+        fallbackEntries.push({
+          id: `cos-rep-${c.id}`,
+          cosId: c.id,
+          cosNumber: c.cosNumber,
+          workerId: c.workerId,
+          workerName: c.workerName,
+          receiptNumber: pay.receiptNumber || `RCPT-${c.cosNumber}`,
+          paymentReference: pay.paymentReference || "PENDING-REF",
+          paymentMethodId: pay.paymentMethodId || "",
+          paymentMethodName: pay.paymentMethod || "Configured Method",
+          paymentStatus: pay.paymentStatus,
+          proofStatus: pay.proofStatus,
+          proofUrl: pay.proofUrl,
+          proofFileName: pay.proofFileName,
+          feeLineItems: pay.feeLineItems,
+          totalPayableGbp: pay.totalAmountGbp,
+          amountPaidGbp: pay.amountPaidGbp,
+          outstandingBalanceGbp: pay.outstandingBalanceGbp,
+          payerName: pay.payerName || c.assignedBy || "Compliance Officer",
+          cardLast4: pay.cardLast4,
+          submissionNote: pay.paymentNotes,
+          verificationNote: pay.verificationNote,
+          rejectionReason: pay.rejectionReason,
+          verificationConfirmed: pay.paymentStatus === "Paid",
+          submittedBy: c.createdBy || "",
+          submittedByName: pay.payerName || c.assignedBy || "System",
+          submittedAt: pay.paidAt || c.updatedAt || c.createdAt,
+          verifiedByName: pay.verifiedByName,
+          verifiedAt: pay.verifiedAt,
+          updatedAt: c.updatedAt || c.createdAt,
+        });
+      }
+
+      const allTx = [...cosTransactions, ...fallbackEntries].filter((tx) => {
+        if (!q) return true;
+        const hay = `${tx.receiptNumber} ${tx.cosNumber} ${tx.workerName || ""} ${tx.paymentReference} ${tx.paymentMethodName} ${tx.paymentStatus}`.toLowerCase();
+        return hay.includes(q);
+      });
+
+      const txSummary = summarizeCosTransactions(allTx);
+      const rows = allTx.map((tx) => ({
+        cells: [
+          tx.receiptNumber,
+          tx.cosNumber,
+          tx.workerName || "Unassigned",
+          tx.paymentMethodName,
+          tx.paymentReference,
+          formatCurrencyGbp(tx.totalPayableGbp),
+          formatCurrencyGbp(tx.amountPaidGbp),
+          formatCurrencyGbp(tx.outstandingBalanceGbp),
+          tx.proofStatus,
+          tx.verifiedByName || "Pending",
+          formatDateTime(tx.submittedAt),
+          tx.paymentStatus,
+        ],
+        href: "/cos",
+        actionLabel: "Verify / View",
+      }));
+
+      return {
+        title: "CoS Fee & Payment Verification Ledger",
+        subtitle: `Manual payment transactions, receipts, verification audit & outstanding balances (${rows.length} records)`,
+        columns: [
+          "Receipt #",
+          "CoS #",
+          "Worker",
+          "Method",
+          "Payment Ref",
+          "Payable",
+          "Paid",
+          "Balance",
+          "Proof",
+          "Verifier",
+          "Date",
+          "Status",
+        ],
+        rows,
+        summaryCards: [
+          { label: "Total Paid", value: formatCurrencyGbp(txSummary.totalPaidGbp) },
+          {
+            label: "Outstanding",
+            value: formatCurrencyGbp(txSummary.totalOutstandingGbp),
+          },
+          {
+            label: "Pending Review",
+            value: String(txSummary.pendingVerificationCount),
+          },
+          {
+            label: "Failed / Refunded",
+            value: String(txSummary.failedCount + txSummary.refundedCount),
           },
         ],
       };
@@ -377,6 +501,8 @@ export function ReportsView() {
     globalSearch,
     workers,
     cosAllocations,
+    cosTransactions,
+    normalizedPaymentConfig,
     applications,
     documents,
     auditLogs,
@@ -576,9 +702,10 @@ export function ReportsView() {
             [
               ["workers", "Workers & Visa Expiry", false],
               ["cos", "CoS Quota & Allocations", false],
+              ["payments", "CoS Payment Ledger", false],
               ["applications", "Applications Pipeline", false],
               ["documents", "Document Vault", false],
-              ["audit", "Security Audit Logs", true],
+              ["audit", "Security Audit Logs", false],
             ] as const
           ).map(([id, label, spanMobile]) => (
             <button

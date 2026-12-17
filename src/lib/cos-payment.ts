@@ -1,9 +1,15 @@
 import type {
+  ConfigurableFeeItem,
+  ConfigurablePaymentMethod,
   CosAllocation,
+  CosFeeLineItem,
   CosFeeTier,
-  CosPaymentMethod,
+  CosPaymentConfigSettings,
   CosPaymentStatus,
+  CosPaymentTransaction,
   CosSponsorSize,
+  CosType,
+  ProofVerificationStatus,
 } from "@/types";
 
 export const COS_FEE_GBM_GBP = 525;
@@ -15,14 +21,20 @@ export const COS_PRIORITY_FEE_GBP = 350;
 export const COS_PAYMENT_STATUSES: CosPaymentStatus[] = [
   "Pending",
   "Paid",
-  "Waived",
+  "Failed",
   "Refunded",
 ];
 
-export const COS_PAYMENT_METHODS: CosPaymentMethod[] = [
-  "GOV.UK Pay (Card)",
-  "Corporate Card",
-  "BACS / Bank Transfer",
+export const PROOF_VERIFICATION_STATUSES: ProofVerificationStatus[] = [
+  "Not Submitted",
+  "Pending Review",
+  "Verified",
+  "Rejected",
+];
+
+export const COS_PAYMENT_METHODS: string[] = [
+  "Bank Transfer",
+  "Card Payment",
   "Sponsor Credit Account",
 ];
 
@@ -37,6 +49,322 @@ export const COS_FEE_TIERS: CosFeeTier[] = [
   "Custom",
 ];
 
+export const DEFAULT_CONFIGURABLE_FEE_ITEMS: ConfigurableFeeItem[] = [
+  {
+    id: "fee-cos-base",
+    code: "COS-BASE",
+    name: "CoS Application & Assignment Fee",
+    description:
+      "Admin-configurable base Certificate of Sponsorship processing fee.",
+    category: "Base CoS Fee",
+    amountGbp: 250,
+    appliesToCosType: "All",
+    perYear: false,
+    optional: false,
+    active: true,
+    sortOrder: 1,
+  },
+  {
+    id: "fee-annual-levy",
+    code: "SPONSOR-LEVY",
+    name: "Annual Sponsorship Compliance Levy",
+    description:
+      "Charged per sponsorship year based on the configured annual levy rate.",
+    category: "Per-Year Surcharge",
+    amountGbp: 350,
+    appliesToCosType: "All",
+    perYear: true,
+    optional: false,
+    active: true,
+    sortOrder: 2,
+  },
+  {
+    id: "fee-priority-handling",
+    code: "PRIORITY-OPT",
+    name: "Priority Processing Service",
+    description:
+      "Optional expedited sponsorship assessment and allocation handling.",
+    category: "Optional Service",
+    amountGbp: 300,
+    appliesToCosType: "All",
+    perYear: false,
+    optional: true,
+    active: true,
+    sortOrder: 3,
+  },
+];
+
+export const DEFAULT_CONFIGURABLE_PAYMENT_METHODS: ConfigurablePaymentMethod[] = [
+  {
+    id: "pm-bank-transfer",
+    name: "Bank Transfer",
+    methodType: "Bank Transfer",
+    instructions:
+      "Transfer total payable to the nominated sponsor compliance bank account quoting the payment reference, then upload your bank remittance receipt for admin verification.",
+    accountDetails:
+      "Account Name: Sponsor Compliance Client Account · Sort Code: 20-00-00 · Account No: 12345678",
+    referencePrefix: "BACS",
+    requiresProof: true,
+    active: true,
+  },
+  {
+    id: "pm-card-payment",
+    name: "Card Payment",
+    methodType: "Card Payment",
+    instructions:
+      "Complete payment using an approved corporate or debit/credit card via the finance desk or official portal, enter the authorisation reference, and upload the card payment receipt.",
+    accountDetails:
+      "Finance Desk Card Settlement · Enter last 4 card digits & transaction receipt reference",
+    referencePrefix: "CARD",
+    requiresProof: true,
+    active: true,
+  },
+  {
+    id: "pm-sponsor-account",
+    name: "Sponsor Credit Account",
+    methodType: "Portal / Account",
+    instructions:
+      "Settle against the pre-funded sponsor credit ledger. Admin verification confirms ledger allocation before marking payment as Paid.",
+    accountDetails: "Internal Sponsor Finance Ledger · Cost Centre Approval",
+    referencePrefix: "ACCT",
+    requiresProof: false,
+    active: true,
+  },
+];
+
+export const DEFAULT_COS_PAYMENT_CONFIG: CosPaymentConfigSettings = {
+  currency: "GBP",
+  requireAdminVerificationForPaid: true,
+  receiptIssuerNote:
+    "All CoS fee payments require verified confirmation by an authorised Administrator before settlement is marked Paid.",
+  feeItems: DEFAULT_CONFIGURABLE_FEE_ITEMS,
+  paymentMethods: DEFAULT_CONFIGURABLE_PAYMENT_METHODS,
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+
+export interface DynamicCosFeeInput {
+  cosType: CosType;
+  durationYears?: number;
+  selectedOptionalFeeIds?: string[];
+  amountPaidGbp?: number;
+  paymentStatus?: CosPaymentStatus;
+}
+
+export interface DynamicCosFeeResult {
+  lineItems: CosFeeLineItem[];
+  totalPayableGbp: number;
+  amountPaidGbp: number;
+  outstandingBalanceGbp: number;
+  mandatoryTotalGbp: number;
+  optionalTotalGbp: number;
+}
+
+export function normalizeCosPaymentConfig(
+  raw?: Partial<CosPaymentConfigSettings> | null
+): CosPaymentConfigSettings {
+  const feeItems = Array.isArray(raw?.feeItems)
+    ? raw.feeItems.map((item, idx) => ({
+        id: String(item.id || `fee-${idx + 1}`),
+        code: String(item.code || `FEE-${idx + 1}`).toUpperCase(),
+        name: String(item.name || "CoS Fee"),
+        description: String(item.description || ""),
+        category: item.category || "Base CoS Fee",
+        amountGbp: Math.max(0, Number(item.amountGbp) || 0),
+        appliesToCosType: item.appliesToCosType || "All",
+        perYear: Boolean(item.perYear),
+        optional: Boolean(item.optional),
+        active: item.active !== false,
+        sortOrder: Number.isFinite(Number(item.sortOrder))
+          ? Number(item.sortOrder)
+          : idx + 1,
+      }))
+    : DEFAULT_CONFIGURABLE_FEE_ITEMS;
+
+  const paymentMethods = Array.isArray(raw?.paymentMethods)
+    ? raw.paymentMethods.map((m, idx) => ({
+        id: String(m.id || `pm-${idx + 1}`),
+        name: String(m.name || "Payment Method"),
+        methodType: m.methodType || "Other",
+        instructions: String(m.instructions || ""),
+        accountDetails: String(m.accountDetails || ""),
+        referencePrefix: String(m.referencePrefix || "PAY").toUpperCase(),
+        requiresProof: Boolean(m.requiresProof),
+        active: m.active !== false,
+      }))
+    : DEFAULT_CONFIGURABLE_PAYMENT_METHODS;
+
+  return {
+    currency: "GBP",
+    requireAdminVerificationForPaid:
+      raw?.requireAdminVerificationForPaid !== false,
+    receiptIssuerNote:
+      typeof raw?.receiptIssuerNote === "string" && raw.receiptIssuerNote.trim()
+        ? raw.receiptIssuerNote.trim()
+        : DEFAULT_COS_PAYMENT_CONFIG.receiptIssuerNote,
+    feeItems: [...feeItems].sort((a, b) => a.sortOrder - b.sortOrder),
+    paymentMethods,
+    updatedAt: raw?.updatedAt || DEFAULT_COS_PAYMENT_CONFIG.updatedAt,
+  };
+}
+
+export function calculateDynamicCosFees(
+  configInput: Partial<CosPaymentConfigSettings> | null | undefined,
+  input: DynamicCosFeeInput
+): DynamicCosFeeResult {
+  const config = normalizeCosPaymentConfig(configInput);
+  const rawYears = Number(input.durationYears ?? 1);
+  const clampedYears = Number.isFinite(rawYears)
+    ? Math.max(1, Math.min(5, Math.round(rawYears)))
+    : 1;
+  const selectedSet = new Set(input.selectedOptionalFeeIds || []);
+
+  const lineItems: CosFeeLineItem[] = [];
+  let mandatoryTotalGbp = 0;
+  let optionalTotalGbp = 0;
+
+  for (const fee of config.feeItems) {
+    if (!fee.active) continue;
+    if (fee.appliesToCosType !== "All" && fee.appliesToCosType !== input.cosType) {
+      continue;
+    }
+    if (fee.optional && !selectedSet.has(fee.id)) {
+      continue;
+    }
+
+    const quantity = fee.perYear ? clampedYears : 1;
+    const unitAmountGbp = Math.max(0, Math.round(Number(fee.amountGbp) * 100) / 100);
+    const totalGbp = Math.round(unitAmountGbp * quantity * 100) / 100;
+
+    lineItems.push({
+      feeId: fee.id,
+      name: fee.name,
+      category: fee.category,
+      unitAmountGbp,
+      quantity,
+      totalGbp,
+      perYear: fee.perYear,
+      optional: fee.optional,
+    });
+
+    if (fee.optional) optionalTotalGbp += totalGbp;
+    else mandatoryTotalGbp += totalGbp;
+  }
+
+  const totalPayableGbp =
+    Math.round((mandatoryTotalGbp + optionalTotalGbp) * 100) / 100;
+
+  const amountPaidGbp =
+    input.paymentStatus === "Paid"
+      ? typeof input.amountPaidGbp === "number" && Number.isFinite(input.amountPaidGbp)
+        ? Math.max(0, Math.round(input.amountPaidGbp * 100) / 100)
+        : totalPayableGbp
+      : input.paymentStatus === "Refunded"
+        ? 0
+        : Math.max(0, Math.round((Number(input.amountPaidGbp) || 0) * 100) / 100);
+
+  const outstandingBalanceGbp = computeOutstandingBalance(
+    totalPayableGbp,
+    amountPaidGbp,
+    input.paymentStatus || "Pending"
+  );
+
+  return {
+    lineItems,
+    totalPayableGbp,
+    amountPaidGbp,
+    outstandingBalanceGbp,
+    mandatoryTotalGbp: Math.round(mandatoryTotalGbp * 100) / 100,
+    optionalTotalGbp: Math.round(optionalTotalGbp * 100) / 100,
+  };
+}
+
+export function computeOutstandingBalance(
+  totalPayableGbp: number,
+  amountPaidGbp: number,
+  paymentStatus: CosPaymentStatus
+): number {
+  const total = Math.max(0, Number(totalPayableGbp) || 0);
+  const paid = Math.max(0, Number(amountPaidGbp) || 0);
+  if (paymentStatus === "Paid" && paid >= total) {
+    return 0;
+  }
+  if (paymentStatus === "Paid" && paid === 0) {
+    // Paid record without partial tracking has zero outstanding balance
+    return 0;
+  }
+  if (paymentStatus === "Refunded") {
+    return total;
+  }
+  return Math.max(0, Math.round((total - Math.min(total, paid)) * 100) / 100);
+}
+
+export function validatePaymentVerificationGate(params: {
+  targetStatus: CosPaymentStatus;
+  canVerifyPayments: boolean;
+  verificationConfirmed: boolean;
+  requiresProof: boolean;
+  hasProof: boolean;
+  rejectionReason?: string;
+}): { ok: boolean; error?: string } {
+  if (params.targetStatus === "Paid") {
+    if (!params.canVerifyPayments) {
+      return {
+        ok: false,
+        error:
+          "Only an Administrator can verify payment confirmation and mark a payment as Paid.",
+      };
+    }
+    if (!params.verificationConfirmed) {
+      return {
+        ok: false,
+        error:
+          "Verified payment confirmation is required before marking this payment as Paid.",
+      };
+    }
+    if (params.requiresProof && !params.hasProof) {
+      return {
+        ok: false,
+        error:
+          "This payment method requires a payment receipt or proof of payment before approval.",
+      };
+    }
+  }
+
+  if (params.targetStatus === "Failed") {
+    if (!params.canVerifyPayments) {
+      return {
+        ok: false,
+        error: "Only an Administrator can reject proof or mark a payment as Failed.",
+      };
+    }
+    if (!params.rejectionReason || params.rejectionReason.trim().length < 3) {
+      return {
+        ok: false,
+        error: "Provide a clear rejection or failure reason (at least 3 characters).",
+      };
+    }
+  }
+
+  if (params.targetStatus === "Refunded" && !params.canVerifyPayments) {
+    return {
+      ok: false,
+      error: "Only an Administrator can issue or record a payment refund.",
+    };
+  }
+
+  return { ok: true };
+}
+
+export function sanitizePaymentStatus(raw?: string): CosPaymentStatus {
+  if (raw === "Paid" || raw === "Failed" || raw === "Refunded" || raw === "Pending") {
+    return raw;
+  }
+  // Legacy records marked "Waived" map cleanly to Refunded/Settled? Map to Paid with £0 or Pending.
+  if (raw === "Waived") return "Paid";
+  return "Pending";
+}
+
+// Legacy static fee calculator kept for backwards compatibility
 export interface CosFeeBreakdownInput {
   feeTier?: CosFeeTier;
   customCosFeeGbp?: number;
@@ -105,6 +433,7 @@ export function calculateCosFeeBreakdown(
 
 export interface ResolvedCosPayment {
   paymentStatus: CosPaymentStatus;
+  proofStatus: ProofVerificationStatus;
   feeTier: CosFeeTier;
   sponsorSize: CosSponsorSize;
   iscDurationYears: number;
@@ -114,39 +443,85 @@ export interface ResolvedCosPayment {
   iscFeeGbp: number;
   priorityFeeGbp: number;
   totalAmountGbp: number;
-  paymentMethod: CosPaymentMethod | "";
+  amountPaidGbp: number;
+  outstandingBalanceGbp: number;
+  feeLineItems: CosFeeLineItem[];
+  selectedFeeIds: string[];
+  paymentMethodId: string;
+  paymentMethod: string;
   paymentReference: string;
+  receiptNumber: string;
   payerName: string;
   cardLast4: string;
   paymentNotes: string;
+  proofUrl: string;
+  proofFileName: string;
+  verificationNote: string;
+  rejectionReason: string;
+  verifiedByName: string;
+  verifiedAt: string;
   paidAt: string;
   paidByName: string;
 }
 
 export function resolveCosPayment(
-  cos?: Partial<CosAllocation> | null
+  cos?: Partial<CosAllocation> | null,
+  config?: Partial<CosPaymentConfigSettings> | null
 ): ResolvedCosPayment {
+  const paymentStatus = sanitizePaymentStatus(cos?.paymentStatus);
+  const hasStoredLineItems =
+    Array.isArray(cos?.feeLineItems) && cos!.feeLineItems.length > 0;
   const hasStoredAmounts =
     typeof cos?.paymentAmountGbp === "number" &&
     Number.isFinite(cos.paymentAmountGbp) &&
     cos.paymentAmountGbp >= 0;
 
-  const feeTier: CosFeeTier = cos?.feeTier || "Worker / GBM (£525)";
+  const feeTier: CosFeeTier = cos?.feeTier || "Custom";
   const sponsorSize: CosSponsorSize = cos?.sponsorSize || "Small / Charitable";
   const iscExempt =
-    typeof cos?.iscExempt === "boolean" ? cos.iscExempt : !hasStoredAmounts;
+    typeof cos?.iscExempt === "boolean" ? cos.iscExempt : false;
   const iscDurationYears =
     typeof cos?.iscDurationYears === "number" && Number.isFinite(cos.iscDurationYears)
-      ? Math.max(0, Math.min(5, Math.round(cos.iscDurationYears)))
-      : iscExempt
-        ? 0
-        : 1;
+      ? Math.max(1, Math.min(5, Math.round(cos.iscDurationYears)))
+      : 1;
   const priorityService = Boolean(cos?.priorityService);
+
+  let feeLineItems: CosFeeLineItem[] = hasStoredLineItems
+    ? cos!.feeLineItems!
+    : [];
+  let totalAmountGbp = 0;
+
+  if (hasStoredAmounts) {
+    totalAmountGbp = Math.max(0, Number(cos!.paymentAmountGbp));
+    if (!hasStoredLineItems) {
+      feeLineItems = [
+        {
+          feeId: "legacy-cos-fee",
+          name: "CoS Issuance & Compliance Fee",
+          category: "Base CoS Fee",
+          unitAmountGbp: totalAmountGbp,
+          quantity: 1,
+          totalGbp: totalAmountGbp,
+          perYear: false,
+          optional: false,
+        },
+      ];
+    }
+  } else {
+    const dyn = calculateDynamicCosFees(config, {
+      cosType: cos?.cosType || "Defined",
+      durationYears: iscDurationYears,
+      selectedOptionalFeeIds: cos?.selectedFeeIds || [],
+      paymentStatus,
+    });
+    feeLineItems = dyn.lineItems;
+    totalAmountGbp = dyn.totalPayableGbp;
+  }
 
   const cosFeeGbp =
     typeof cos?.cosFeeGbp === "number" && Number.isFinite(cos.cosFeeGbp)
       ? Math.max(0, cos.cosFeeGbp)
-      : COS_FEE_GBM_GBP;
+      : feeLineItems[0]?.totalGbp ?? totalAmountGbp;
   const iscFeeGbp =
     typeof cos?.iscFeeGbp === "number" && Number.isFinite(cos.iscFeeGbp)
       ? Math.max(0, cos.iscFeeGbp)
@@ -155,12 +530,36 @@ export function resolveCosPayment(
     typeof cos?.priorityFeeGbp === "number" && Number.isFinite(cos.priorityFeeGbp)
       ? Math.max(0, cos.priorityFeeGbp)
       : 0;
-  const totalAmountGbp = hasStoredAmounts
-    ? Number(cos!.paymentAmountGbp)
-    : cosFeeGbp + iscFeeGbp + priorityFeeGbp;
+
+  const amountPaidGbp =
+    paymentStatus === "Paid"
+      ? typeof cos?.amountPaidGbp === "number" && Number.isFinite(cos.amountPaidGbp)
+        ? Math.max(0, cos.amountPaidGbp)
+        : totalAmountGbp
+      : paymentStatus === "Refunded"
+        ? 0
+        : Math.max(0, Number(cos?.amountPaidGbp) || 0);
+
+  const outstandingBalanceGbp =
+    typeof cos?.outstandingBalanceGbp === "number" &&
+    Number.isFinite(cos.outstandingBalanceGbp)
+      ? Math.max(0, cos.outstandingBalanceGbp)
+      : computeOutstandingBalance(totalAmountGbp, amountPaidGbp, paymentStatus);
+
+  const proofUrl = cos?.proofUrl || "";
+  const proofStatus: ProofVerificationStatus =
+    cos?.proofStatus ||
+    (paymentStatus === "Paid"
+      ? "Verified"
+      : paymentStatus === "Failed"
+        ? "Rejected"
+        : proofUrl
+          ? "Pending Review"
+          : "Not Submitted");
 
   return {
-    paymentStatus: cos?.paymentStatus || "Pending",
+    paymentStatus,
+    proofStatus,
     feeTier,
     sponsorSize,
     iscDurationYears,
@@ -170,17 +569,51 @@ export function resolveCosPayment(
     iscFeeGbp,
     priorityFeeGbp,
     totalAmountGbp,
+    amountPaidGbp,
+    outstandingBalanceGbp,
+    feeLineItems,
+    selectedFeeIds: cos?.selectedFeeIds || [],
+    paymentMethodId: cos?.paymentMethodId || "",
     paymentMethod: cos?.paymentMethod || "",
     paymentReference: cos?.paymentReference || "",
+    receiptNumber: cos?.receiptNumber || "",
     payerName: cos?.payerName || "",
     cardLast4: cos?.cardLast4 || "",
     paymentNotes: cos?.paymentNotes || "",
+    proofUrl,
+    proofFileName: cos?.proofFileName || "",
+    verificationNote: cos?.verificationNote || "",
+    rejectionReason: cos?.rejectionReason || "",
+    verifiedByName: cos?.verifiedByName || "",
+    verifiedAt: cos?.verifiedAt || "",
     paidAt: cos?.paidAt || "",
     paidByName: cos?.paidByName || "",
   };
 }
 
 export function generateCosPaymentReference(
+  cosNumber: string,
+  suffixSeed?: number,
+  prefix = "PAY"
+): string {
+  const cleanPrefix = (prefix || "PAY")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, 6);
+  const cleanCos = (cosNumber || "COS")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, 10);
+  const rand =
+    typeof suffixSeed === "number"
+      ? String(Math.abs(Math.floor(suffixSeed)) % 10000).padStart(4, "0")
+      : String(Math.floor(1000 + Math.random() * 9000));
+  return `${cleanPrefix || "PAY"}-${cleanCos || "COS"}-${rand}`;
+}
+
+export function generateReceiptNumber(
   cosNumber: string,
   suffixSeed?: number
 ): string {
@@ -191,9 +624,9 @@ export function generateCosPaymentReference(
     .slice(0, 10);
   const rand =
     typeof suffixSeed === "number"
-      ? String(Math.abs(Math.floor(suffixSeed)) % 10000).padStart(4, "0")
-      : String(Math.floor(1000 + Math.random() * 9000));
-  return `UKVI-PAY-${cleanCos || "COS"}-${rand}`;
+      ? String(Math.abs(Math.floor(suffixSeed)) % 100000).padStart(5, "0")
+      : String(Math.floor(10000 + Math.random() * 90000));
+  return `RCPT-${cleanCos || "COS"}-${rand}`;
 }
 
 export function sanitizeCardLast4(raw: string): string {
@@ -204,55 +637,100 @@ export function sanitizeCardLast4(raw: string): string {
 export interface CosPaymentSummary {
   paidCount: number;
   pendingCount: number;
-  waivedCount: number;
+  failedCount: number;
   refundedCount: number;
+  pendingVerificationCount: number;
   totalPaidGbp: number;
   totalPendingGbp: number;
+  totalOutstandingGbp: number;
+  totalRefundedGbp: number;
 }
 
 export function summarizeCosPayments(
-  allocations: CosAllocation[]
+  allocations: CosAllocation[],
+  config?: Partial<CosPaymentConfigSettings> | null
 ): CosPaymentSummary {
   const summary: CosPaymentSummary = {
     paidCount: 0,
     pendingCount: 0,
-    waivedCount: 0,
+    failedCount: 0,
     refundedCount: 0,
+    pendingVerificationCount: 0,
     totalPaidGbp: 0,
     totalPendingGbp: 0,
+    totalOutstandingGbp: 0,
+    totalRefundedGbp: 0,
   };
 
   for (const item of allocations) {
-    if (item.status === "Withdrawn" || item.status === "Expired") {
-      // Withdrawn / Expired CoS still count if paid or refunded, but shouldn't inflate Pending liabilities
-      const resolved = resolveCosPayment(item);
-      if (resolved.paymentStatus === "Paid") {
-        summary.paidCount += 1;
-        summary.totalPaidGbp += resolved.totalAmountGbp;
-      } else if (resolved.paymentStatus === "Waived") {
-        summary.waivedCount += 1;
-      } else if (resolved.paymentStatus === "Refunded") {
-        summary.refundedCount += 1;
-      }
-      continue;
+    const resolved = resolveCosPayment(item, config);
+    const inactive = item.status === "Withdrawn" || item.status === "Expired";
+
+    if (resolved.proofStatus === "Pending Review") {
+      summary.pendingVerificationCount += 1;
     }
 
-    const resolved = resolveCosPayment(item);
-    switch (resolved.paymentStatus) {
+    if (resolved.paymentStatus === "Paid") {
+      summary.paidCount += 1;
+      summary.totalPaidGbp += resolved.amountPaidGbp || resolved.totalAmountGbp;
+    } else if (resolved.paymentStatus === "Refunded") {
+      summary.refundedCount += 1;
+      summary.totalRefundedGbp += resolved.totalAmountGbp;
+    } else if (resolved.paymentStatus === "Failed") {
+      summary.failedCount += 1;
+      if (!inactive) {
+        summary.totalPendingGbp += resolved.outstandingBalanceGbp;
+        summary.totalOutstandingGbp += resolved.outstandingBalanceGbp;
+      }
+    } else {
+      if (!inactive) {
+        summary.pendingCount += 1;
+        summary.totalPendingGbp += resolved.outstandingBalanceGbp;
+        summary.totalOutstandingGbp += resolved.outstandingBalanceGbp;
+      }
+    }
+  }
+
+  return summary;
+}
+
+export function summarizeCosTransactions(
+  transactions: CosPaymentTransaction[]
+): CosPaymentSummary {
+  const summary: CosPaymentSummary = {
+    paidCount: 0,
+    pendingCount: 0,
+    failedCount: 0,
+    refundedCount: 0,
+    pendingVerificationCount: 0,
+    totalPaidGbp: 0,
+    totalPendingGbp: 0,
+    totalOutstandingGbp: 0,
+    totalRefundedGbp: 0,
+  };
+
+  for (const tx of transactions) {
+    if (tx.proofStatus === "Pending Review" && tx.paymentStatus === "Pending") {
+      summary.pendingVerificationCount += 1;
+    }
+    switch (tx.paymentStatus) {
       case "Paid":
         summary.paidCount += 1;
-        summary.totalPaidGbp += resolved.totalAmountGbp;
+        summary.totalPaidGbp += tx.amountPaidGbp || tx.totalPayableGbp;
         break;
-      case "Waived":
-        summary.waivedCount += 1;
+      case "Failed":
+        summary.failedCount += 1;
+        summary.totalOutstandingGbp += tx.outstandingBalanceGbp;
         break;
       case "Refunded":
         summary.refundedCount += 1;
+        summary.totalRefundedGbp += tx.totalPayableGbp;
         break;
       case "Pending":
       default:
         summary.pendingCount += 1;
-        summary.totalPendingGbp += resolved.totalAmountGbp;
+        summary.totalPendingGbp += tx.outstandingBalanceGbp;
+        summary.totalOutstandingGbp += tx.outstandingBalanceGbp;
         break;
     }
   }

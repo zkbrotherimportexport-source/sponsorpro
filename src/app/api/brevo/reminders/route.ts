@@ -27,7 +27,7 @@ const batchSchema = z.object({
   items: z.array(reminderItemSchema).min(1).max(100),
   ccEmail: z.string().email().optional().or(z.literal("")),
   senderName: z.string().optional(),
-  senderEmail: z.string().email().optional(),
+  senderEmail: z.string().email().optional().or(z.literal("")),
 });
 
 const THRESHOLD_LABELS: Record<string, string> = {

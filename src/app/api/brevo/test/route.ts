@@ -3,6 +3,7 @@ import { verifyFirebaseIdToken } from "@/lib/firebase/auth-verify";
 import {
   buildGeneralAlertHtml,
   getBrevoConfig,
+  getRecentBrevoEvents,
   sendBrevoEmail,
   testBrevoConnection,
 } from "@/lib/brevo/server";
@@ -37,11 +38,13 @@ export async function POST(req: Request) {
       }),
       tags: ["sponsorpro", "test"],
     });
+    const recentEvents = await getRecentBrevoEvents(cfg.apiKey, testEmail);
     return NextResponse.json({
       ...status,
       testEmailSent: sent.ok,
       messageId: sent.messageId,
       testError: sent.error,
+      recentEvents,
     });
   }
 

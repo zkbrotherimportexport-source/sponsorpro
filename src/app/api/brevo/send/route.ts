@@ -14,7 +14,7 @@ const sendPayloadSchema = z.object({
   subject: z.string().min(3),
   message: z.string().min(5),
   senderName: z.string().optional(),
-  senderEmail: z.string().email().optional(),
+  senderEmail: z.string().email().optional().or(z.literal("")),
   tags: z.array(z.string()).optional(),
 });
 

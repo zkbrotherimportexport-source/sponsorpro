@@ -219,10 +219,38 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Organization, Quota & Integration Settings (No secret API keys stored here)
+    // Organization, Quota, Payment & Integration Settings (No secret API keys stored here)
     match /settings/{settingId} {
       allow read: if isActiveUser();
       allow write: if isAdmin() || (settingId == 'quotas' && isManagerOrAdmin());
+    }
+
+    // CoS Fee Payment Submissions, Proofs & Verified Transaction History
+    match /cosTransactions/{txId} {
+      allow read: if isActiveUser();
+      allow create: if isActiveUser() &&
+        request.resource.data.submittedBy == request.auth.uid &&
+        request.resource.data.cosNumber is string &&
+        request.resource.data.cosNumber.size() >= 3 &&
+        request.resource.data.totalPayableGbp is number &&
+        request.resource.data.totalPayableGbp >= 0 &&
+        request.resource.data.paymentStatus in ['Pending', 'Paid', 'Failed', 'Refunded'] &&
+        (
+          isAdmin() ||
+          (request.resource.data.paymentStatus == 'Pending' &&
+            request.resource.data.verificationConfirmed == false)
+        );
+      allow update: if (
+        isAdmin() &&
+        request.resource.data.paymentStatus in ['Pending', 'Paid', 'Failed', 'Refunded']
+      ) || (
+        isActiveUser() &&
+        resource.data.paymentStatus == 'Pending' &&
+        request.resource.data.paymentStatus == 'Pending' &&
+        request.resource.data.verificationConfirmed == false &&
+        request.resource.data.submittedBy == resource.data.submittedBy
+      );
+      allow delete: if isAdmin();
     }
   }
 }

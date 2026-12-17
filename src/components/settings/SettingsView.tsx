@@ -12,6 +12,7 @@ import {
   Eye,
   KeyRound,
   Mail,
+  Receipt,
   RotateCcw,
   Shield,
   Sparkles,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
+import { CosPaymentConfigPanel } from "@/components/settings/CosPaymentConfigPanel";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/Badge";
@@ -47,7 +49,7 @@ import type {
   UserRole,
 } from "@/types";
 
-type SettingsTab = "organization" | "team" | "integrations" | "audit";
+type SettingsTab = "organization" | "fees" | "team" | "integrations" | "audit";
 
 export function SettingsView() {
   const { actor, profile, permissions, permissionError, getIdToken, sendResetEmail, updateOwnAccount } = useAuth();
@@ -125,7 +127,7 @@ export function SettingsView() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const t = params.get("tab") as SettingsTab | null;
-    if (t && ["organization", "team", "integrations", "audit"].includes(t)) {
+    if (t && ["organization", "fees", "team", "integrations", "audit"].includes(t)) {
       setTab(t);
     }
   }, []);
@@ -192,9 +194,16 @@ export function SettingsView() {
       if (!res.ok || !json.ok) {
         throw new Error(json.error || "Email service connection check failed.");
       }
+      if (testEmailAddr.trim() && !json.testEmailSent) {
+        throw new Error(
+          json.testError || "Connection succeeded, but sending the test email failed."
+        );
+      }
       const msg = json.testEmailSent
-        ? `Connected (${json.email}) & test email delivered!`
-        : `Email Service Connected (${json.email || "Active"})`;
+        ? `Connected (${json.email || "Verified Sender"}) & test email sent!`
+        : json.senderConfigured === false
+          ? `Connected, but verified sender email is not set yet (${json.plan || "Active"}).`
+          : `Email Service Connected (${json.email || json.plan || "Active"})`;
       setEmailHealth(msg);
       pushToast("success", msg);
     } catch (err) {
@@ -437,6 +446,7 @@ export function SettingsView() {
           {(
             [
               { id: "organization", label: "Organization", icon: Building2 },
+              { id: "fees", label: "CoS Fees & Methods", icon: Receipt },
               { id: "team", label: "Users & RBAC", icon: Users },
               { id: "integrations", label: "System Config", icon: Cloud },
               {
@@ -465,6 +475,9 @@ export function SettingsView() {
           })}
         </div>
       </div>
+
+      {/* CoS Fees & Payment Methods Tab */}
+      {tab === "fees" && <CosPaymentConfigPanel onToast={pushToast} />}
 
       {/* Organization Tab */}
       {tab === "organization" && (
@@ -820,6 +833,8 @@ export function SettingsView() {
                     ["Create & Submit Visa Application Drafts", "Yes", "Yes", "Yes"],
                     ["Approve / Reject Visa Applications", "Yes", "Yes", "No"],
                     ["Allocate CoS & Adjust Annual CoS Quotas", "Yes", "Yes", "No"],
+                    ["Configure CoS Fees & Payment Methods", "Yes", "No", "No"],
+                    ["Verify Payment Proofs & Approve Paid CoS", "Yes", "No", "No"],
                     ["Dispatch Automated Expiry Alerts", "Yes", "Yes", "No"],
                     ["Manage Team Roles & System Settings", "Yes", "No", "No"],
                   ].map(([cap, a, m, s]) => (

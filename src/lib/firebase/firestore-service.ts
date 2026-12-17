@@ -23,8 +23,13 @@ import type {
   AuditAction,
   AuditLog,
   CosAllocation,
+  CosFeeLineItem,
+  CosPaymentConfigSettings,
+  CosPaymentStatus,
+  CosPaymentTransaction,
   IntegrationSettings,
   OrgSettings,
+  ProofVerificationStatus,
   QuotaSettings,
   TeamUser,
   UserRole,
@@ -43,6 +48,13 @@ import {
   sanitizeOrgSettings,
   sanitizeQuotaSettings,
 } from "@/lib/constants";
+import {
+  computeOutstandingBalance,
+  DEFAULT_COS_PAYMENT_CONFIG,
+  generateReceiptNumber,
+  normalizeCosPaymentConfig,
+  validatePaymentVerificationGate,
+} from "@/lib/cos-payment";
 import { deriveVisaStatus } from "@/lib/utils";
 
 export interface ActorMeta {
@@ -134,6 +146,7 @@ export async function createOrBootstrapUserProfile(params: {
     settingsBatch.set(doc(db, "settings", "organization"), DEFAULT_ORG_SETTINGS, { merge: true });
     settingsBatch.set(doc(db, "settings", "quotas"), DEFAULT_QUOTA_SETTINGS, { merge: true });
     settingsBatch.set(doc(db, "settings", "integrations"), DEFAULT_INTEGRATION_SETTINGS, { merge: true });
+    settingsBatch.set(doc(db, "settings", "paymentConfig"), DEFAULT_COS_PAYMENT_CONFIG, { merge: true });
     await settingsBatch.commit().catch(() => {
       // Non-fatal: in-memory defaults cover missing settings docs until saved
     });
@@ -742,20 +755,48 @@ export async function recordCosPayment(
     iscFeeGbp: number;
     priorityFeeGbp: number;
     paymentAmountGbp: number;
+    paymentMethodId?: string;
     paymentMethod: CosAllocation["paymentMethod"];
     paymentReference: string;
     payerName: string;
     cardLast4: string;
     paymentNotes: string;
+    selectedFeeIds?: string[];
+    feeLineItems?: CosFeeLineItem[];
+    proofUrl?: string;
+    proofFileName?: string;
+    proofPublicId?: string;
+    proofStatus?: ProofVerificationStatus;
+    verificationConfirmed?: boolean;
+    verificationNote?: string;
+    rejectionReason?: string;
   },
   opts: { issueOnPayment?: boolean },
   actor: ActorMeta
-): Promise<{ nextStatus: CosAllocation["status"]; paidAt: string }> {
+): Promise<{ nextStatus: CosAllocation["status"]; paidAt: string; receiptNumber: string }> {
   const existingSnap = await getDoc(doc(db, "cosAllocations", id));
   if (!existingSnap.exists()) {
     throw new Error("CoS allocation record no longer exists.");
   }
   const current = existingSnap.data() as CosAllocation;
+
+  if (
+    payment.paymentStatus === "Paid" ||
+    payment.paymentStatus === "Failed" ||
+    payment.paymentStatus === "Refunded"
+  ) {
+    const gate = validatePaymentVerificationGate({
+      targetStatus: payment.paymentStatus,
+      canVerifyPayments: actor.role === "Admin",
+      verificationConfirmed: Boolean(payment.verificationConfirmed),
+      requiresProof: false,
+      hasProof: Boolean(payment.proofUrl || current.proofUrl),
+      rejectionReason: payment.rejectionReason || payment.paymentNotes,
+    });
+    if (!gate.ok) {
+      throw new Error(gate.error);
+    }
+  }
 
   let nextStatus = current.status;
   if (opts.issueOnPayment && payment.paymentStatus === "Paid") {
@@ -783,16 +824,45 @@ export async function recordCosPayment(
     payment.paymentStatus === "Paid"
       ? current.paidAt || now
       : current.paidAt || "";
+  const receiptNumber =
+    current.receiptNumber || generateReceiptNumber(current.cosNumber);
+  const amountPaidGbp =
+    payment.paymentStatus === "Paid" ? payment.paymentAmountGbp : 0;
+  const outstandingBalanceGbp = computeOutstandingBalance(
+    payment.paymentAmountGbp,
+    amountPaidGbp,
+    payment.paymentStatus
+  );
+  const proofStatus: ProofVerificationStatus =
+    payment.proofStatus ||
+    (payment.paymentStatus === "Paid"
+      ? "Verified"
+      : payment.paymentStatus === "Failed"
+        ? "Rejected"
+        : payment.proofUrl || current.proofUrl
+          ? "Pending Review"
+          : "Not Submitted");
 
   const batch = writeBatch(db);
   batch.update(doc(db, "cosAllocations", id), {
     ...payment,
     paymentReference: payment.paymentReference.trim().toUpperCase(),
+    amountPaidGbp,
+    outstandingBalanceGbp,
+    proofStatus,
+    receiptNumber,
     status: nextStatus,
     paidAt: resolvedPaidAt,
     paidBy: payment.paymentStatus === "Paid" ? current.paidBy || actor.uid : "",
     paidByName:
       payment.paymentStatus === "Paid" ? current.paidByName || actor.name : "",
+    ...(payment.paymentStatus === "Paid" || payment.paymentStatus === "Failed"
+      ? {
+          verifiedBy: actor.uid,
+          verifiedByName: actor.name,
+          verifiedAt: now,
+        }
+      : {}),
     updatedBy: actor.uid,
     updatedAt: now,
   });
@@ -817,14 +887,394 @@ export async function recordCosPayment(
   await batch.commit();
 
   await writeAuditLog(actor, {
-    action: "UPDATE",
+    action:
+      payment.paymentStatus === "Paid"
+        ? "APPROVE"
+        : payment.paymentStatus === "Failed"
+          ? "REJECT"
+          : "UPDATE",
     entityType: "CoS",
     entityId: id,
     entityName: current.cosNumber,
     details: `CoS payment ${payment.paymentStatus}: £${payment.paymentAmountGbp} (${payment.paymentMethod || "N/A"}${payment.paymentReference ? ` · Ref ${payment.paymentReference.trim().toUpperCase()}` : ""})${nextStatus !== current.status ? ` · Status -> ${nextStatus}` : ""}`,
   });
 
-  return { nextStatus, paidAt: resolvedPaidAt };
+  return { nextStatus, paidAt: resolvedPaidAt, receiptNumber };
+}
+
+export async function submitCosPaymentSubmission(
+  params: {
+    cosId: string;
+    cosNumber: string;
+    applicationId?: string;
+    applicationRef?: string;
+    workerId?: string;
+    workerName?: string;
+    paymentMethodId: string;
+    paymentMethodName: string;
+    paymentReference: string;
+    payerName: string;
+    cardLast4?: string;
+    proofUrl?: string;
+    proofFileName?: string;
+    proofPublicId?: string;
+    feeLineItems: CosFeeLineItem[];
+    selectedFeeIds: string[];
+    durationYears: number;
+    totalPayableGbp: number;
+    submissionNote?: string;
+  },
+  actor: ActorMeta
+): Promise<{ transactionId: string; receiptNumber: string }> {
+  const now = new Date().toISOString();
+  const normalizedRef = params.paymentReference.trim().toUpperCase();
+  const receiptNumber = generateReceiptNumber(params.cosNumber);
+  const hasProof = Boolean(params.proofUrl?.trim());
+  const proofStatus: ProofVerificationStatus = hasProof
+    ? "Pending Review"
+    : "Not Submitted";
+
+  const txPayload: Omit<CosPaymentTransaction, "id"> = {
+    cosId: params.cosId,
+    cosNumber: params.cosNumber.trim().toUpperCase(),
+    applicationId: params.applicationId || "",
+    applicationRef: params.applicationRef || "",
+    workerId: params.workerId || "",
+    workerName: params.workerName || "",
+    receiptNumber,
+    paymentReference: normalizedRef,
+    paymentMethodId: params.paymentMethodId,
+    paymentMethodName: params.paymentMethodName,
+    paymentStatus: "Pending",
+    proofStatus,
+    proofUrl: params.proofUrl?.trim() || "",
+    proofFileName: params.proofFileName?.trim() || "",
+    proofPublicId: params.proofPublicId?.trim() || "",
+    feeLineItems: params.feeLineItems,
+    totalPayableGbp: params.totalPayableGbp,
+    amountPaidGbp: 0,
+    outstandingBalanceGbp: params.totalPayableGbp,
+    payerName: params.payerName.trim(),
+    cardLast4: params.cardLast4?.trim() || "",
+    submissionNote: params.submissionNote?.trim() || "",
+    verificationNote: "",
+    rejectionReason: "",
+    verificationConfirmed: false,
+    submittedBy: actor.uid,
+    submittedByName: actor.name,
+    submittedAt: now,
+    updatedAt: now,
+  };
+
+  let transactionId = "";
+  try {
+    const txRef = await addDoc(collection(db, "cosTransactions"), txPayload);
+    transactionId = txRef.id;
+  } catch (err) {
+    // Allow Managers/Admins to keep working on CoS doc if remote security rules haven't deployed cosTransactions yet
+    if (actor.role !== "Admin" && actor.role !== "Manager") {
+      throw err;
+    }
+  }
+
+  if (params.cosId && (actor.role === "Admin" || actor.role === "Manager")) {
+    await updateDoc(doc(db, "cosAllocations", params.cosId), {
+      paymentStatus: "Pending",
+      proofStatus,
+      proofUrl: txPayload.proofUrl,
+      proofFileName: txPayload.proofFileName,
+      proofPublicId: txPayload.proofPublicId,
+      paymentMethodId: params.paymentMethodId,
+      paymentMethod: params.paymentMethodName,
+      paymentReference: normalizedRef,
+      payerName: txPayload.payerName,
+      cardLast4: txPayload.cardLast4,
+      paymentNotes: txPayload.submissionNote,
+      feeLineItems: params.feeLineItems,
+      selectedFeeIds: params.selectedFeeIds,
+      iscDurationYears: params.durationYears,
+      paymentAmountGbp: params.totalPayableGbp,
+      amountPaidGbp: 0,
+      outstandingBalanceGbp: params.totalPayableGbp,
+      receiptNumber,
+      rejectionReason: "",
+      ...(transactionId ? { latestTransactionId: transactionId } : {}),
+      updatedBy: actor.uid,
+      updatedAt: now,
+    }).catch(() => {});
+  }
+
+  await writeAuditLog(actor, {
+    action: hasProof ? "UPLOAD" : "UPDATE",
+    entityType: "CoS",
+    entityId: params.cosId || transactionId || params.cosNumber,
+    entityName: params.cosNumber.trim().toUpperCase(),
+    details: `${hasProof ? "Uploaded payment proof" : "Submitted CoS fee payment"} (${params.paymentMethodName} · £${params.totalPayableGbp} · Ref ${normalizedRef}) — awaiting Admin verification`,
+  });
+
+  return { transactionId: transactionId || receiptNumber, receiptNumber };
+}
+
+export async function verifyCosPaymentTransaction(
+  params: {
+    cosId: string;
+    cosNumber: string;
+    transactionId?: string;
+    decision: Extract<CosPaymentStatus, "Paid" | "Failed" | "Refunded">;
+    verificationConfirmed: boolean;
+    verificationNote: string;
+    rejectionReason?: string;
+    requiresProof: boolean;
+    issueOnPayment?: boolean;
+    paymentMethodId?: string;
+    paymentMethodName?: string;
+    paymentReference?: string;
+    payerName?: string;
+    cardLast4?: string;
+    proofUrl?: string;
+    proofFileName?: string;
+    proofPublicId?: string;
+    feeLineItems?: CosFeeLineItem[];
+    selectedFeeIds?: string[];
+    durationYears?: number;
+    totalPayableGbp?: number;
+  },
+  actor: ActorMeta
+): Promise<{
+  nextCosStatus: CosAllocation["status"] | null;
+  receiptNumber: string;
+  verifiedAt: string;
+}> {
+  const cosSnap = params.cosId
+    ? await getDoc(doc(db, "cosAllocations", params.cosId))
+    : null;
+  const currentCos =
+    cosSnap && cosSnap.exists() ? (cosSnap.data() as CosAllocation) : null;
+
+  const existingTxSnap = params.transactionId
+    ? await getDoc(doc(db, "cosTransactions", params.transactionId)).catch(() => null)
+    : null;
+  const existingTx =
+    existingTxSnap && existingTxSnap.exists()
+      ? (existingTxSnap.data() as CosPaymentTransaction)
+      : null;
+
+  const effectiveProofUrl =
+    params.proofUrl ?? existingTx?.proofUrl ?? currentCos?.proofUrl ?? "";
+
+  const gate = validatePaymentVerificationGate({
+    targetStatus: params.decision,
+    canVerifyPayments: actor.role === "Admin",
+    verificationConfirmed: params.verificationConfirmed,
+    requiresProof: params.requiresProof,
+    hasProof: Boolean(effectiveProofUrl.trim()),
+    rejectionReason: params.rejectionReason,
+  });
+
+  if (!gate.ok) {
+    throw new Error(gate.error);
+  }
+
+  const now = new Date().toISOString();
+  const totalPayableGbp =
+    params.totalPayableGbp ??
+    existingTx?.totalPayableGbp ??
+    currentCos?.paymentAmountGbp ??
+    0;
+  const amountPaidGbp = params.decision === "Paid" ? totalPayableGbp : 0;
+  const outstandingBalanceGbp = computeOutstandingBalance(
+    totalPayableGbp,
+    amountPaidGbp,
+    params.decision
+  );
+  const nextProofStatus: ProofVerificationStatus =
+    params.decision === "Paid"
+      ? "Verified"
+      : params.decision === "Failed"
+        ? "Rejected"
+        : existingTx?.proofStatus || currentCos?.proofStatus || "Verified";
+
+  const receiptNumber =
+    existingTx?.receiptNumber ||
+    currentCos?.receiptNumber ||
+    generateReceiptNumber(params.cosNumber);
+
+  const methodId =
+    params.paymentMethodId ||
+    existingTx?.paymentMethodId ||
+    currentCos?.paymentMethodId ||
+    "";
+  const methodName =
+    params.paymentMethodName ||
+    existingTx?.paymentMethodName ||
+    currentCos?.paymentMethod ||
+    "";
+  const payRef = (
+    params.paymentReference ||
+    existingTx?.paymentReference ||
+    currentCos?.paymentReference ||
+    ""
+  )
+    .trim()
+    .toUpperCase();
+
+  if (existingTxSnap && existingTxSnap.exists()) {
+    await updateDoc(doc(db, "cosTransactions", existingTxSnap.id), {
+      paymentStatus: params.decision,
+      proofStatus: nextProofStatus,
+      amountPaidGbp,
+      outstandingBalanceGbp,
+      verificationConfirmed: params.verificationConfirmed,
+      verificationNote: params.verificationNote.trim(),
+      rejectionReason:
+        params.decision === "Failed" ? (params.rejectionReason || "").trim() : "",
+      verifiedBy: actor.uid,
+      verifiedByName: actor.name,
+      verifiedAt: now,
+      updatedAt: now,
+      ...(methodId ? { paymentMethodId: methodId } : {}),
+      ...(methodName ? { paymentMethodName: methodName } : {}),
+      ...(payRef ? { paymentReference: payRef } : {}),
+    });
+  } else {
+    const newTx: Omit<CosPaymentTransaction, "id"> = {
+      cosId: params.cosId,
+      cosNumber: params.cosNumber.trim().toUpperCase(),
+      workerId: currentCos?.workerId || "",
+      workerName: currentCos?.workerName || "",
+      receiptNumber,
+      paymentReference: payRef || `VER-${params.cosNumber.trim().toUpperCase()}`,
+      paymentMethodId: methodId,
+      paymentMethodName: methodName || "Manual Verification",
+      paymentStatus: params.decision,
+      proofStatus: nextProofStatus,
+      proofUrl: effectiveProofUrl,
+      proofFileName:
+        params.proofFileName || currentCos?.proofFileName || "",
+      proofPublicId:
+        params.proofPublicId || currentCos?.proofPublicId || "",
+      feeLineItems: params.feeLineItems || currentCos?.feeLineItems || [],
+      totalPayableGbp,
+      amountPaidGbp,
+      outstandingBalanceGbp,
+      payerName: params.payerName || currentCos?.payerName || actor.name,
+      cardLast4: params.cardLast4 || currentCos?.cardLast4 || "",
+      submissionNote: currentCos?.paymentNotes || "",
+      verificationNote: params.verificationNote.trim(),
+      rejectionReason:
+        params.decision === "Failed" ? (params.rejectionReason || "").trim() : "",
+      verificationConfirmed: params.verificationConfirmed,
+      submittedBy: actor.uid,
+      submittedByName: actor.name,
+      submittedAt: now,
+      verifiedBy: actor.uid,
+      verifiedByName: actor.name,
+      verifiedAt: now,
+      updatedAt: now,
+    };
+    await addDoc(collection(db, "cosTransactions"), newTx).catch(() => {});
+  }
+
+  let nextCosStatus: CosAllocation["status"] | null = currentCos?.status ?? null;
+  if (currentCos && cosSnap) {
+    if (params.issueOnPayment && params.decision === "Paid") {
+      if (
+        currentCos.workerId &&
+        (currentCos.status === "Draft" || currentCos.status === "Available")
+      ) {
+        nextCosStatus = "Assigned";
+      } else if (!currentCos.workerId && currentCos.status === "Draft") {
+        nextCosStatus = "Available";
+      }
+    }
+
+    if (nextCosStatus && nextCosStatus !== currentCos.status) {
+      await assertValidCosAndQuota(
+        {
+          cosNumber: currentCos.cosNumber,
+          cosType: currentCos.cosType,
+          status: nextCosStatus,
+          workerId: currentCos.workerId,
+        },
+        cosSnap.id
+      );
+    }
+
+    const batch = writeBatch(db);
+    batch.update(cosSnap.ref, {
+      status: nextCosStatus || currentCos.status,
+      paymentStatus: params.decision,
+      proofStatus: nextProofStatus,
+      amountPaidGbp,
+      outstandingBalanceGbp,
+      paymentAmountGbp: totalPayableGbp,
+      ...(params.feeLineItems ? { feeLineItems: params.feeLineItems } : {}),
+      ...(params.selectedFeeIds ? { selectedFeeIds: params.selectedFeeIds } : {}),
+      ...(typeof params.durationYears === "number"
+        ? { iscDurationYears: params.durationYears }
+        : {}),
+      ...(methodId ? { paymentMethodId: methodId } : {}),
+      ...(methodName ? { paymentMethod: methodName } : {}),
+      ...(payRef ? { paymentReference: payRef } : {}),
+      ...(params.payerName ? { payerName: params.payerName.trim() } : {}),
+      ...(params.cardLast4 !== undefined ? { cardLast4: params.cardLast4 } : {}),
+      ...(effectiveProofUrl ? { proofUrl: effectiveProofUrl } : {}),
+      ...(params.proofFileName ? { proofFileName: params.proofFileName } : {}),
+      receiptNumber,
+      verificationNote: params.verificationNote.trim(),
+      rejectionReason:
+        params.decision === "Failed" ? (params.rejectionReason || "").trim() : "",
+      verifiedBy: actor.uid,
+      verifiedByName: actor.name,
+      verifiedAt: now,
+      paidAt:
+        params.decision === "Paid" ? currentCos.paidAt || now : currentCos.paidAt || "",
+      paidBy: params.decision === "Paid" ? actor.uid : "",
+      paidByName: params.decision === "Paid" ? actor.name : "",
+      updatedBy: actor.uid,
+      updatedAt: now,
+    });
+
+    if (
+      currentCos.workerId &&
+      nextCosStatus &&
+      nextCosStatus !== currentCos.status &&
+      (nextCosStatus === "Assigned" || nextCosStatus === "Used")
+    ) {
+      const workerSnap = await getDoc(doc(db, "workers", currentCos.workerId));
+      if (workerSnap.exists()) {
+        batch.update(workerSnap.ref, {
+          cosNumber: currentCos.cosNumber,
+          cosId: cosSnap.id,
+          updatedBy: actor.uid,
+          updatedByName: actor.name,
+          updatedAt: now,
+        });
+      }
+    }
+
+    await batch.commit();
+  }
+
+  await writeAuditLog(actor, {
+    action:
+      params.decision === "Paid"
+        ? "APPROVE"
+        : params.decision === "Failed"
+          ? "REJECT"
+          : "UPDATE",
+    entityType: "CoS",
+    entityId: params.cosId || params.transactionId || params.cosNumber,
+    entityName: params.cosNumber.trim().toUpperCase(),
+    details:
+      params.decision === "Paid"
+        ? `Verified and approved payment (£${totalPayableGbp} · Ref ${payRef || receiptNumber}) -> Paid`
+        : params.decision === "Failed"
+          ? `Rejected payment proof / marked Failed: ${params.rejectionReason || "Verification failed"}`
+          : `Recorded refund for CoS payment (£${totalPayableGbp})`,
+  });
+
+  return { nextCosStatus, receiptNumber, verifiedAt: now };
 }
 
 export async function deleteCosAllocation(
@@ -1084,7 +1534,7 @@ export async function clearAlertLogs(
 // ---------- Settings & Team ----------
 
 export async function saveSettingsDoc<T extends object>(
-  settingId: "organization" | "quotas" | "integrations",
+  settingId: "organization" | "quotas" | "integrations" | "paymentConfig",
   data: T,
   actor: ActorMeta
 ): Promise<void> {
@@ -1100,6 +1550,14 @@ export async function saveSettingsDoc<T extends object>(
     entityName: `Settings (${settingId})`,
     details: `Updated ${settingId} configuration`,
   });
+}
+
+export async function saveCosPaymentConfig(
+  config: CosPaymentConfigSettings,
+  actor: ActorMeta
+): Promise<void> {
+  const normalized = normalizeCosPaymentConfig(config);
+  await saveSettingsDoc("paymentConfig", normalized, actor);
 }
 
 export async function setAuditLogsClearedBefore(
@@ -1225,10 +1683,11 @@ export async function ensureCoreExpansionRecords(
   opts?: { writeAudit?: boolean }
 ): Promise<{ insertedWorkers: number; insertedCos: number }> {
   const now = new Date().toISOString();
-  const [orgSnap, quotaSnap, intSnap, workersSnap, cosSnap] = await Promise.all([
+  const [orgSnap, quotaSnap, intSnap, payCfgSnap, workersSnap, cosSnap] = await Promise.all([
     getDoc(doc(db, "settings", "organization")),
     getDoc(doc(db, "settings", "quotas")),
     getDoc(doc(db, "settings", "integrations")),
+    getDoc(doc(db, "settings", "paymentConfig")),
     getDocs(collection(db, "workers")),
     getDocs(collection(db, "cosAllocations")),
   ]);
@@ -1243,6 +1702,10 @@ export async function ensureCoreExpansionRecords(
     }
     if (!intSnap.exists()) {
       batch.set(doc(db, "settings", "integrations"), DEFAULT_INTEGRATION_SETTINGS);
+      hasWrites = true;
+    }
+    if (!payCfgSnap.exists()) {
+      batch.set(doc(db, "settings", "paymentConfig"), DEFAULT_COS_PAYMENT_CONFIG);
       hasWrites = true;
     }
   }
