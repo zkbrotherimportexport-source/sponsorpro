@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { PORTAL_BRAND } from "@/lib/constants";
 
@@ -99,6 +100,7 @@ export function AuthScreen() {
   const { signIn } = useAuth();
   const [userId, setUserId] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [activePage, setActivePage] = useState<"login" | "home">("login");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -133,15 +135,20 @@ export function AuthScreen() {
     }
   }, []);
 
-  const trimmedId = userId.trim();
-  const candidates = resolveSignInCandidates(trimmedId);
-
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
     setInfoNotice(null);
 
-    if (!trimmedId || !password) {
+    const formData = new FormData(e.currentTarget);
+    const submittedId = String(formData.get("username") ?? userId).trim();
+    const submittedPassword = String(formData.get("password") ?? password);
+    const submittedCandidates = resolveSignInCandidates(submittedId);
+
+    if (submittedId !== userId) setUserId(submittedId);
+    if (submittedPassword !== password) setPassword(submittedPassword);
+
+    if (!submittedId || !submittedPassword) {
       setError("Please enter both your User ID and password.");
       return;
     }
@@ -149,15 +156,15 @@ export function AuthScreen() {
     setBusy(true);
     try {
       let lastErr: unknown = null;
-      for (let i = 0; i < candidates.length; i++) {
+      for (let i = 0; i < submittedCandidates.length; i++) {
         try {
-          await signIn(candidates[i], password);
+          await signIn(submittedCandidates[i], submittedPassword);
           return;
         } catch (err: unknown) {
           lastErr = err;
           const sig = getAuthErrorSignature(err);
           const canRetryAlias =
-            i < candidates.length - 1 &&
+            i < submittedCandidates.length - 1 &&
             (sig.includes("auth/invalid-credential") ||
               sig.includes("auth/user-not-found") ||
               sig.includes("auth/wrong-password") ||
@@ -519,16 +526,31 @@ export function AuthScreen() {
                     Password:
                   </label>
                   <div className="col-span-7 min-w-0">
-                    <input
-                      id="portal-password"
-                      name="password"
-                      type="password"
-                      required
-                      autoComplete="current-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="w-full max-w-[165px] min-w-0 border border-[#999999] bg-white px-1.5 py-0.5 text-xs text-slate-900 focus:border-black focus:outline-none"
-                    />
+                    <div className="relative w-full max-w-[165px]">
+                      <input
+                        id="portal-password"
+                        name="password"
+                        type={showPassword ? "text" : "password"}
+                        required
+                        autoComplete="current-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="w-full min-w-0 border border-[#999999] bg-white py-0.5 pr-6 pl-1.5 text-xs text-slate-900 focus:border-black focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                        title={showPassword ? "Hide password" : "Show password"}
+                        className="absolute inset-y-0 right-1 flex items-center text-slate-500 hover:text-slate-800"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
