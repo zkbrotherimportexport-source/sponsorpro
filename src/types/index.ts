@@ -279,6 +279,7 @@ export interface OrgSettings {
   contactPhone: string;
   ukAddress: string;
   intlAddress: string;
+  auditClearedBefore?: string;
   updatedAt: string;
 }
 

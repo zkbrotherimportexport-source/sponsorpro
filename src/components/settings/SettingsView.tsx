@@ -2,31 +2,48 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
+  Archive,
   Building2,
   CheckCircle2,
   Cloud,
   Database,
+  Download,
+  Edit3,
+  Eye,
+  KeyRound,
   Mail,
+  RotateCcw,
   Shield,
   Sparkles,
+  Trash2,
   Users,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Pagination } from "@/components/ui/Pagination";
 import { SortHeader } from "@/components/ui/SortHeader";
 import { ToastStack, type ToastMessage } from "@/components/ui/Toast";
+import {
+  computeNextAuditClearCutoff,
+  partitionAuditLogsByCutoff,
+} from "@/lib/log-utils";
 import { orgSettingsSchema } from "@/lib/schemas";
 import {
+  deleteTeamUser,
   saveSettingsDoc,
+  setAuditLogsClearedBefore,
   updateTeamUserRole,
 } from "@/lib/firebase/firestore-service";
 import { seedComplianceData } from "@/lib/firebase/seed";
 import { formatDateTime, getFriendlyErrorMessage } from "@/lib/utils";
 import type {
+  AuditLog,
   IntegrationSettings,
   OrgSettings,
+  TeamUser,
   UserRole,
 } from "@/types";
 
@@ -58,6 +75,17 @@ export function SettingsView() {
   const [emailHealth, setEmailHealth] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
 
+  // Team edit / delete state
+  const [editingMember, setEditingMember] = useState<TeamUser | null>(null);
+  const [memberName, setMemberName] = useState("");
+  const [memberDept, setMemberDept] = useState("");
+  const [memberPhone, setMemberPhone] = useState("");
+  const [memberRole, setMemberRole] = useState<UserRole>("Staff");
+  const [memberActive, setMemberActive] = useState(true);
+  const [savingMember, setSavingMember] = useState(false);
+  const [deleteMemberTarget, setDeleteMemberTarget] = useState<TeamUser | null>(null);
+  const [deletingMember, setDeletingMember] = useState(false);
+
   // Audit table state
   const [auditSearch, setAuditSearch] = useState("");
   const [auditActionFilter, setAuditActionFilter] = useState("All");
@@ -65,6 +93,10 @@ export function SettingsView() {
   const [auditSortDir, setAuditSortDir] = useState<"asc" | "desc">("desc");
   const [auditPage, setAuditPage] = useState(1);
   const [auditPageSize, setAuditPageSize] = useState(10);
+  const [showArchivedAudit, setShowArchivedAudit] = useState(false);
+  const [clearAuditConfirmOpen, setClearAuditConfirmOpen] = useState(false);
+  const [clearingAudit, setClearingAudit] = useState(false);
+  const [viewAuditLog, setViewAuditLog] = useState<AuditLog | null>(null);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -223,9 +255,117 @@ export function SettingsView() {
     }
   };
 
+  const openEditMemberModal = (member: TeamUser) => {
+    setEditingMember(member);
+    setMemberName(member.fullName || "");
+    setMemberDept(member.department || "");
+    setMemberPhone(member.phone || "");
+    setMemberRole(member.role);
+    setMemberActive(Boolean(member.active));
+  };
+
+  const handleSaveMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!actor) {
+      pushToast("error", permissionError || syncError || "Account sync is required.");
+      return;
+    }
+    if (!permissions.canManageUsers || !editingMember) return;
+    if (memberName.trim().length < 2) {
+      pushToast("error", "Full name must be at least 2 characters.");
+      return;
+    }
+    setSavingMember(true);
+    try {
+      await updateTeamUserRole(
+        editingMember.uid,
+        editingMember.fullName,
+        {
+          fullName: memberName.trim(),
+          department: memberDept.trim(),
+          phone: memberPhone.trim(),
+          role: memberRole,
+          active: memberActive,
+        },
+        actor
+      );
+      pushToast("success", `Updated team profile for ${memberName.trim()}.`);
+      setEditingMember(null);
+    } catch (err) {
+      pushToast("error", getFriendlyErrorMessage(err, "Failed to update team member."));
+    } finally {
+      setSavingMember(false);
+    }
+  };
+
+  const handleConfirmDeleteMember = async () => {
+    if (!actor) {
+      pushToast("error", permissionError || syncError || "Account sync is required.");
+      return;
+    }
+    if (!permissions.canManageUsers || !deleteMemberTarget) return;
+    setDeletingMember(true);
+    try {
+      await deleteTeamUser(deleteMemberTarget.uid, deleteMemberTarget.fullName, actor);
+      pushToast("success", `Removed ${deleteMemberTarget.fullName} from team list.`);
+      setDeleteMemberTarget(null);
+    } catch (err) {
+      pushToast("error", getFriendlyErrorMessage(err, "Failed to remove team account."));
+    } finally {
+      setDeletingMember(false);
+    }
+  };
+
+  const { visible: auditBaseLogs, archivedCount } = useMemo(
+    () =>
+      partitionAuditLogsByCutoff(
+        auditLogs,
+        orgSettings.auditClearedBefore,
+        showArchivedAudit
+      ),
+    [auditLogs, orgSettings.auditClearedBefore, showArchivedAudit]
+  );
+
+  const handleClearAuditView = async () => {
+    if (!actor) {
+      pushToast("error", permissionError || syncError || "Account sync is required.");
+      return;
+    }
+    if (!permissions.canManageUsers) return;
+    setClearingAudit(true);
+    try {
+      const cutoff = computeNextAuditClearCutoff(auditLogs);
+      await setAuditLogsClearedBefore(cutoff, actor);
+      setShowArchivedAudit(false);
+      setAuditPage(1);
+      setClearAuditConfirmOpen(false);
+      pushToast("success", "Audit log view cleared. Earlier records remain archived.");
+    } catch (err) {
+      pushToast("error", getFriendlyErrorMessage(err, "Failed to clear audit logs view."));
+    } finally {
+      setClearingAudit(false);
+    }
+  };
+
+  const handleRestoreAuditView = async () => {
+    if (!actor) {
+      pushToast("error", permissionError || syncError || "Account sync is required.");
+      return;
+    }
+    if (!permissions.canManageUsers) return;
+    try {
+      await setAuditLogsClearedBefore("", actor);
+      setShowArchivedAudit(false);
+      setAuditPage(1);
+      pushToast("success", "All archived audit logs restored to active view.");
+    } catch (err) {
+      pushToast("error", getFriendlyErrorMessage(err, "Failed to restore audit logs."));
+    }
+  };
+
   const filteredAudit = useMemo(() => {
     const q = (auditSearch || globalSearch).trim().toLowerCase();
-    return auditLogs
+    return auditBaseLogs
       .filter((l) => {
         if (q) {
           const hay = `${l.actorName} ${l.action} ${l.entityName} ${l.details}`.toLowerCase();
@@ -246,12 +386,41 @@ export function SettingsView() {
             return (a.createdAt || "").localeCompare(b.createdAt || "") * dir;
         }
       });
-  }, [auditLogs, auditSearch, globalSearch, auditActionFilter, auditSortField, auditSortDir]);
+  }, [auditBaseLogs, auditSearch, globalSearch, auditActionFilter, auditSortField, auditSortDir]);
 
   const paginatedAudit = useMemo(() => {
     const start = (auditPage - 1) * auditPageSize;
     return filteredAudit.slice(start, start + auditPageSize);
   }, [filteredAudit, auditPage, auditPageSize]);
+
+  const handleExportAuditCsv = () => {
+    const escape = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const headers = ["Timestamp", "Actor", "Role", "Action", "Entity Type", "Entity", "Details"];
+    const csv = [
+      headers.map(escape).join(","),
+      ...filteredAudit.map((l) =>
+        [
+          formatDateTime(l.createdAt),
+          l.actorName,
+          l.actorRole,
+          l.action,
+          l.entityType,
+          l.entityName,
+          l.details,
+        ]
+          .map(escape)
+          .join(",")
+      ),
+    ].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `sponsorpro-audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    pushToast("success", `Exported ${filteredAudit.length} audit entries to CSV.`);
+  };
 
   return (
     <div className="space-y-5">
@@ -270,7 +439,11 @@ export function SettingsView() {
               { id: "organization", label: "Organization", icon: Building2 },
               { id: "team", label: "Users & RBAC", icon: Users },
               { id: "integrations", label: "System Config", icon: Cloud },
-              { id: "audit", label: `Audit Logs (${auditLogs.length})`, icon: Shield },
+              {
+                id: "audit",
+                label: `Audit Logs (${partitionAuditLogsByCutoff(auditLogs, orgSettings.auditClearedBefore, false).visible.length})`,
+                icon: Shield,
+              },
             ] as const
           ).map((t) => {
             const Icon = t.icon;
@@ -490,7 +663,16 @@ export function SettingsView() {
                       </td>
                       <td className="px-4 py-3 text-right">
                         {permissions.canManageUsers && u.uid !== actor?.uid && (
-                          <div className="flex justify-end gap-1.5">
+                          <div className="flex justify-end items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openEditMemberModal(u)}
+                              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#1a365d]"
+                              title={`Edit ${u.fullName}`}
+                              aria-label={`Edit ${u.fullName}`}
+                            >
+                              <Edit3 className="h-4 w-4" />
+                            </button>
                             <button
                               type="button"
                               onClick={async () => {
@@ -501,7 +683,7 @@ export function SettingsView() {
                                   pushToast("error", err instanceof Error ? err.message : "Reset failed.");
                                 }
                               }}
-                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-[#1a365d] hover:bg-slate-50"
+                              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-[#1a365d] hover:bg-slate-50 whitespace-nowrap"
                             >
                               Reset Password
                             </button>
@@ -514,6 +696,15 @@ export function SettingsView() {
                             >
                               {u.active ? "Deactivate" : "Activate"}
                             </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteMemberTarget(u)}
+                              className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                              title={`Delete ${u.fullName}`}
+                              aria-label={`Delete ${u.fullName}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
                           </div>
                         )}
                       </td>
@@ -524,25 +715,27 @@ export function SettingsView() {
             </div>
             <div className="divide-y divide-slate-200 md:hidden">
               {teamUsers.map((u) => (
-                <div key={u.uid} className="p-4 space-y-2 text-xs">
+                <div key={u.uid} className="p-4 space-y-2.5 text-xs">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="font-semibold text-slate-900">{u.fullName}</div>
-                      <div className="text-[11px] text-slate-500">{u.email}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {u.email} · {u.department || "Compliance"}
+                      </div>
                     </div>
                     <StatusBadge
                       label={u.active ? "Active" : "Disabled"}
                       tone={u.active ? "emerald" : "rose"}
                     />
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                     {permissions.canManageUsers && u.uid !== actor?.uid ? (
                       <select
                         value={u.role}
                         onChange={(e) =>
                           void handleRoleChange(u.uid, u.fullName, e.target.value as UserRole)
                         }
-                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium"
                       >
                         <option value="Admin">Admin</option>
                         <option value="Manager">Manager</option>
@@ -552,15 +745,52 @@ export function SettingsView() {
                       <StatusBadge label={u.role} dot={false} />
                     )}
                     {permissions.canManageUsers && u.uid !== actor?.uid && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleToggleUserActive(u.uid, u.fullName, u.active)
-                        }
-                        className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700"
-                      >
-                        {u.active ? "Deactivate" : "Activate"}
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditMemberModal(u)}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-[#1a365d]"
+                          aria-label={`Edit ${u.fullName}`}
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await sendResetEmail(u.email);
+                              pushToast("success", `Password reset email sent to ${u.email}.`);
+                            } catch (err) {
+                              pushToast("error", err instanceof Error ? err.message : "Reset failed.");
+                            }
+                          }}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-[#1a365d]"
+                          title={`Reset password for ${u.fullName}`}
+                          aria-label={`Reset password for ${u.fullName}`}
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                          Reset
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleToggleUserActive(u.uid, u.fullName, u.active)
+                          }
+                          className="inline-flex h-8 items-center rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700"
+                        >
+                          {u.active ? "Disable" : "Enable"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteMemberTarget(u)}
+                          className="inline-flex h-8 items-center justify-center rounded-lg border border-rose-200 px-2 text-rose-600 hover:bg-rose-50"
+                          aria-label={`Delete ${u.fullName}`}
+                          title={`Delete ${u.fullName}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -822,160 +1052,254 @@ export function SettingsView() {
       {/* Audit Logs Tab */}
       {tab === "audit" && (
         <div className="space-y-4">
-          <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center">
-            <input
-              type="search"
-              value={auditSearch}
-              onChange={(e) => {
-                setAuditSearch(e.target.value);
-                setAuditPage(1);
-              }}
-              placeholder="Search actor, entity, details..."
-              className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs focus:border-[#1a365d] focus:bg-white focus:outline-none"
-            />
-            <select
-              value={auditActionFilter}
-              onChange={(e) => {
-                setAuditActionFilter(e.target.value);
-                setAuditPage(1);
-              }}
-              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
-            >
-              <option value="All">All Actions</option>
-              {[
-                "CREATE",
-                "UPDATE",
-                "DELETE",
-                "APPROVE",
-                "REJECT",
-                "UPLOAD",
-                "DISPATCH_ALERT",
-                "EXPORT",
-                "ROLE_CHANGE",
-                "SEED",
-                "LOGIN",
-              ].map((act) => (
-                <option key={act} value={act}>
-                  {act}
-                </option>
-              ))}
-            </select>
-            {(auditSearch || auditActionFilter !== "All") && (
-              <button
-                type="button"
-                onClick={() => {
-                  setAuditSearch("");
-                  setAuditActionFilter("All");
+          <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+              <input
+                type="search"
+                value={auditSearch}
+                onChange={(e) => {
+                  setAuditSearch(e.target.value);
                   setAuditPage(1);
                 }}
-                className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                placeholder="Search actor, entity, details..."
+                className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs focus:border-[#1a365d] focus:bg-white focus:outline-none"
+              />
+              <select
+                value={auditActionFilter}
+                onChange={(e) => {
+                  setAuditActionFilter(e.target.value);
+                  setAuditPage(1);
+                }}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
               >
-                Reset
-              </button>
+                <option value="All">All Actions</option>
+                {[
+                  "CREATE",
+                  "UPDATE",
+                  "DELETE",
+                  "APPROVE",
+                  "REJECT",
+                  "UPLOAD",
+                  "DISPATCH_ALERT",
+                  "EXPORT",
+                  "ROLE_CHANGE",
+                  "SEED",
+                  "LOGIN",
+                ].map((act) => (
+                  <option key={act} value={act}>
+                    {act}
+                  </option>
+                ))}
+              </select>
+              <div className="flex flex-wrap items-center gap-2">
+                {(auditSearch || auditActionFilter !== "All") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuditSearch("");
+                      setAuditActionFilter("All");
+                      setAuditPage(1);
+                    }}
+                    className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Reset
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleExportAuditCsv}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-[#1a365d] hover:bg-slate-50"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#d4af37]" />
+                  Export CSV
+                </button>
+                {permissions.canManageUsers &&
+                  partitionAuditLogsByCutoff(auditLogs, orgSettings.auditClearedBefore, false)
+                    .visible.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setClearAuditConfirmOpen(true)}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Clear Audit Logs
+                    </button>
+                  )}
+              </div>
+            </div>
+
+            {archivedCount > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-600">
+                <div className="flex items-center gap-2">
+                  <Archive className="h-4 w-4 shrink-0 text-[#1a365d]" />
+                  <span>
+                    {showArchivedAudit
+                      ? `Showing all logs including ${archivedCount} archived record${archivedCount === 1 ? "" : "s"}.`
+                      : `${archivedCount} earlier audit record${archivedCount === 1 ? "" : "s"} cleared from active view (immutable compliance archive retained).`}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowArchivedAudit((v) => !v);
+                      setAuditPage(1);
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1a365d] hover:bg-slate-100"
+                  >
+                    {showArchivedAudit ? "Hide Archived" : "Show Archived"}
+                  </button>
+                  {permissions.canManageUsers && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRestoreAuditView()}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      Restore All
+                    </button>
+                  )}
+                </div>
+              </div>
             )}
           </div>
 
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-            <div className="hidden overflow-x-auto md:block">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50/90">
-                  <tr>
-                    <th className="px-4 py-3">
-                      <SortHeader
-                        label="Timestamp"
-                        field="createdAt"
-                        sortField={auditSortField}
-                        sortDir={auditSortDir}
-                        onSort={(f) => {
-                          if (auditSortField === f)
-                            setAuditSortDir((d) => (d === "asc" ? "desc" : "asc"));
-                          else {
-                            setAuditSortField(f);
-                            setAuditSortDir("desc");
-                          }
-                        }}
-                      />
-                    </th>
-                    <th className="px-4 py-3">
-                      <SortHeader
-                        label="Actor"
-                        field="actorName"
-                        sortField={auditSortField}
-                        sortDir={auditSortDir}
-                        onSort={(f) => {
-                          if (auditSortField === f)
-                            setAuditSortDir((d) => (d === "asc" ? "desc" : "asc"));
-                          else {
-                            setAuditSortField(f);
-                            setAuditSortDir("asc");
-                          }
-                        }}
-                      />
-                    </th>
-                    <th className="px-4 py-3">
-                      <SortHeader
-                        label="Action"
-                        field="action"
-                        sortField={auditSortField}
-                        sortDir={auditSortDir}
-                        onSort={(f) => {
-                          if (auditSortField === f)
-                            setAuditSortDir((d) => (d === "asc" ? "desc" : "asc"));
-                          else {
-                            setAuditSortField(f);
-                            setAuditSortDir("asc");
-                          }
-                        }}
-                      />
-                    </th>
-                    <th className="px-4 py-3 font-semibold text-slate-600">Target</th>
-                    <th className="px-4 py-3 font-semibold text-slate-600">Details</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {paginatedAudit.map((l) => (
-                    <tr key={l.id} className="hover:bg-slate-50/80">
-                      <td className="px-4 py-3 whitespace-nowrap text-slate-500 tabular-nums">
-                        {formatDateTime(l.createdAt)}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-900">{l.actorName}</div>
-                        <div className="text-[11px] text-slate-500">{l.actorRole}</div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <StatusBadge label={l.action} dot={false} />
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="font-medium text-slate-800">{l.entityName}</span>
-                        <span className="ml-1.5 text-[11px] text-slate-400">
-                          ({l.entityType})
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">{l.details}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="divide-y divide-slate-200 md:hidden">
-              {paginatedAudit.map((l) => (
-                <div key={l.id} className="p-4 space-y-1.5 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <StatusBadge label={l.action} dot={false} />
-                    <span className="text-[11px] text-slate-400 tabular-nums">
-                      {formatDateTime(l.createdAt)}
-                    </span>
-                  </div>
-                  <div className="font-semibold text-slate-900">
-                    {l.entityName} <span className="font-normal text-slate-400">({l.entityType})</span>
-                  </div>
-                  <p className="text-slate-600">{l.details}</p>
-                  <div className="text-[11px] text-slate-500">
-                    By {l.actorName} ({l.actorRole})
-                  </div>
+            {paginatedAudit.length === 0 ? (
+              <div className="p-10 text-center text-xs text-slate-500">
+                <Shield className="mx-auto h-9 w-9 text-slate-300" />
+                <p className="mt-2 font-semibold text-slate-800">No active audit logs in view</p>
+                <p className="mt-1">
+                  New compliance actions appear automatically here in real time.
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead className="border-b border-slate-200 bg-slate-50/90">
+                      <tr>
+                        <th className="px-4 py-3">
+                          <SortHeader
+                            label="Timestamp"
+                            field="createdAt"
+                            sortField={auditSortField}
+                            sortDir={auditSortDir}
+                            onSort={(f) => {
+                              if (auditSortField === f)
+                                setAuditSortDir((d) => (d === "asc" ? "desc" : "asc"));
+                              else {
+                                setAuditSortField(f);
+                                setAuditSortDir("desc");
+                              }
+                            }}
+                          />
+                        </th>
+                        <th className="px-4 py-3">
+                          <SortHeader
+                            label="Actor"
+                            field="actorName"
+                            sortField={auditSortField}
+                            sortDir={auditSortDir}
+                            onSort={(f) => {
+                              if (auditSortField === f)
+                                setAuditSortDir((d) => (d === "asc" ? "desc" : "asc"));
+                              else {
+                                setAuditSortField(f);
+                                setAuditSortDir("asc");
+                              }
+                            }}
+                          />
+                        </th>
+                        <th className="px-4 py-3">
+                          <SortHeader
+                            label="Action"
+                            field="action"
+                            sortField={auditSortField}
+                            sortDir={auditSortDir}
+                            onSort={(f) => {
+                              if (auditSortField === f)
+                                setAuditSortDir((d) => (d === "asc" ? "desc" : "asc"));
+                              else {
+                                setAuditSortField(f);
+                                setAuditSortDir("asc");
+                              }
+                            }}
+                          />
+                        </th>
+                        <th className="px-4 py-3 font-semibold text-slate-600">Target</th>
+                        <th className="px-4 py-3 font-semibold text-slate-600">Details</th>
+                        <th className="px-4 py-3 text-right font-semibold text-slate-600">View</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {paginatedAudit.map((l) => (
+                        <tr key={l.id} className="hover:bg-slate-50/80">
+                          <td className="px-4 py-3 whitespace-nowrap text-slate-500 tabular-nums">
+                            {formatDateTime(l.createdAt)}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-semibold text-slate-900">{l.actorName}</div>
+                            <div className="text-[11px] text-slate-500">{l.actorRole}</div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <StatusBadge label={l.action} dot={false} />
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className="font-medium text-slate-800">{l.entityName}</span>
+                            <span className="ml-1.5 text-[11px] text-slate-400">
+                              ({l.entityType})
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 max-w-md truncate text-slate-600">{l.details}</td>
+                          <td className="px-4 py-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setViewAuditLog(l)}
+                              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#1a365d]"
+                              title={`Inspect audit event ${l.entityName}`}
+                              aria-label={`Inspect audit event ${l.entityName}`}
+                            >
+                              <Eye className="h-4 w-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
-              ))}
-            </div>
+                <div className="divide-y divide-slate-200 md:hidden">
+                  {paginatedAudit.map((l) => (
+                    <div key={l.id} className="p-4 space-y-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <StatusBadge label={l.action} dot={false} />
+                        <span className="text-[11px] text-slate-400 tabular-nums">
+                          {formatDateTime(l.createdAt)}
+                        </span>
+                      </div>
+                      <div className="font-semibold text-slate-900">
+                        {l.entityName}{" "}
+                        <span className="font-normal text-slate-400">({l.entityType})</span>
+                      </div>
+                      <p className="text-slate-600 line-clamp-2">{l.details}</p>
+                      <div className="flex items-center justify-between pt-0.5">
+                        <span className="text-[11px] text-slate-500">
+                          By {l.actorName} ({l.actorRole})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setViewAuditLog(l)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-[#1a365d]"
+                        >
+                          <Eye className="h-3 w-3" />
+                          Details
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
             <Pagination
               page={auditPage}
               pageSize={auditPageSize}
@@ -986,6 +1310,158 @@ export function SettingsView() {
           </div>
         </div>
       )}
+
+      {/* Edit Team Member Modal */}
+      <Modal
+        open={Boolean(editingMember)}
+        onClose={() => !savingMember && setEditingMember(null)}
+        size="md"
+        title={editingMember ? `Edit Team Member · ${editingMember.fullName}` : "Edit Team Member"}
+        subtitle={editingMember?.email || ""}
+      >
+        <form onSubmit={handleSaveMember} className="space-y-4 text-xs">
+          <div>
+            <label className="mb-1 block font-medium text-slate-700">Full Name *</label>
+            <input
+              required
+              value={memberName}
+              onChange={(e) => setMemberName(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block font-medium text-slate-700">Department</label>
+              <input
+                value={memberDept}
+                onChange={(e) => setMemberDept(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-slate-700">Phone</label>
+              <input
+                value={memberPhone}
+                onChange={(e) => setMemberPhone(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-slate-700">Role</label>
+              <select
+                value={memberRole}
+                onChange={(e) => setMemberRole(e.target.value as UserRole)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="Admin">Admin</option>
+                <option value="Manager">Manager</option>
+                <option value="Staff">Staff</option>
+              </select>
+            </div>
+            <div className="flex items-end pb-1.5">
+              <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={memberActive}
+                  onChange={(e) => setMemberActive(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-[#1a365d]"
+                />
+                Account Active
+              </label>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+            <button
+              type="button"
+              onClick={() => setEditingMember(null)}
+              className="rounded-xl border border-slate-300 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={savingMember}
+              className="rounded-xl bg-[#1a365d] px-4 py-2 font-semibold text-white hover:bg-[#13294b]"
+            >
+              {savingMember ? "Saving..." : "Save Member"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Audit Log Detail Modal */}
+      <Modal
+        open={Boolean(viewAuditLog)}
+        onClose={() => setViewAuditLog(null)}
+        size="md"
+        title={viewAuditLog ? `Audit Event · ${viewAuditLog.entityName}` : "Audit Event"}
+        subtitle={viewAuditLog ? formatDateTime(viewAuditLog.createdAt) : ""}
+      >
+        {viewAuditLog && (
+          <div className="space-y-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <StatusBadge label={viewAuditLog.action} dot={false} />
+              <StatusBadge label={viewAuditLog.entityType} dot={false} tone="navy" />
+              <StatusBadge label={viewAuditLog.actorRole} dot={false} />
+            </div>
+            <div className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 p-3 sm:grid-cols-2">
+              <div>
+                <span className="text-slate-400">Actor: </span>
+                <strong className="text-slate-900">{viewAuditLog.actorName}</strong>
+              </div>
+              <div>
+                <span className="text-slate-400">Email: </span>
+                <span className="text-slate-700">{viewAuditLog.actorEmail}</span>
+              </div>
+              <div>
+                <span className="text-slate-400">Entity ID: </span>
+                <span className="font-mono text-slate-700">{viewAuditLog.entityId}</span>
+              </div>
+              <div>
+                <span className="text-slate-400">Target: </span>
+                <strong className="text-slate-900">{viewAuditLog.entityName}</strong>
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Full Details
+              </div>
+              <p className="mt-1 whitespace-pre-wrap text-slate-700 leading-relaxed">
+                {viewAuditLog.details}
+              </p>
+            </div>
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setViewAuditLog(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteMemberTarget)}
+        onClose={() => setDeleteMemberTarget(null)}
+        onConfirm={handleConfirmDeleteMember}
+        busy={deletingMember}
+        title={`Remove Team Account · ${deleteMemberTarget?.fullName || ""}`}
+        description={`Remove ${deleteMemberTarget?.fullName || ""} (${deleteMemberTarget?.email || ""}) from the team directory?`}
+        confirmLabel="Remove Member"
+      />
+
+      <ConfirmDialog
+        open={clearAuditConfirmOpen}
+        onClose={() => setClearAuditConfirmOpen(false)}
+        onConfirm={handleClearAuditView}
+        busy={clearingAudit}
+        title="Clear Active Audit Log View"
+        description="This clears all current audit entries from the active view and archives them for UKVI compliance retention. You can inspect or restore archived records anytime."
+        confirmLabel="Clear Active Logs"
+      />
 
       <ToastStack
         toasts={toasts}

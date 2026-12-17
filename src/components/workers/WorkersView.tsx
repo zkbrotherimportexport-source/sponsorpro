@@ -609,6 +609,7 @@ export function WorkersView() {
                               }}
                               className="opacity-0 transition group-hover:opacity-100 text-slate-400 hover:text-[#1a365d]"
                               title="Copy email"
+                              aria-label={`Copy email for ${w.fullName}`}
                             >
                               <Copy className="h-3 w-3" />
                             </button>
@@ -685,6 +686,7 @@ export function WorkersView() {
                               onClick={() => setSelectedWorkerId(w.id)}
                               className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#1a365d]"
                               title="View Profile & Vault"
+                              aria-label={`View profile for ${w.fullName}`}
                             >
                               <Eye className="h-4 w-4" />
                             </button>
@@ -697,6 +699,7 @@ export function WorkersView() {
                                 }}
                                 className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#1a365d]"
                                 title="Edit Worker"
+                                aria-label={`Edit worker ${w.fullName}`}
                               >
                                 <Edit3 className="h-4 w-4" />
                               </button>
@@ -707,6 +710,7 @@ export function WorkersView() {
                                 onClick={() => setDeleteTarget(w)}
                                 className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                                 title="Delete Worker"
+                                aria-label={`Delete worker ${w.fullName}`}
                               >
                                 <Trash2 className="h-4 w-4" />
                               </button>
@@ -760,8 +764,9 @@ export function WorkersView() {
                       <button
                         type="button"
                         onClick={() => setSelectedWorkerId(w.id)}
-                        className="flex-1 rounded-lg bg-[#1a365d] py-1.5 text-xs font-semibold text-white"
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1a365d] py-1.5 text-xs font-semibold text-white"
                       >
+                        <Eye className="h-3.5 w-3.5 text-[#d4af37]" />
                         Profile &amp; Docs ({docCountByWorker[w.id] || 0})
                       </button>
                       {permissions.canCreateEditWorkers && (
@@ -771,8 +776,10 @@ export function WorkersView() {
                             setEditingWorker(w);
                             setFormOpen(true);
                           }}
-                          className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700"
+                          className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700"
+                          aria-label={`Edit worker ${w.fullName}`}
                         >
+                          <Edit3 className="h-3.5 w-3.5" />
                           Edit
                         </button>
                       )}
@@ -780,8 +787,9 @@ export function WorkersView() {
                         <button
                           type="button"
                           onClick={() => setDeleteTarget(w)}
-                          className="rounded-lg border border-rose-200 px-2.5 py-1.5 text-rose-600"
-                          aria-label="Delete worker"
+                          className="inline-flex items-center justify-center rounded-lg border border-rose-200 px-2.5 py-1.5 text-rose-600"
+                          aria-label={`Delete worker ${w.fullName}`}
+                          title="Delete Worker"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>

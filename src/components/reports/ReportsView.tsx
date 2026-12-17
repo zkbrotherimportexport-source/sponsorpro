@@ -1,9 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import {
   BarChart3,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   FileText,
   Printer,
@@ -62,18 +64,18 @@ export function ReportsView() {
     const q = (localSearch || globalSearch).trim().toLowerCase();
 
     if (reportType === "workers") {
-      const rows = workers
-        .filter((w) => {
-          if (branchFilter !== "All" && w.branch !== branchFilter) return false;
-          if (q) {
-            const hay = `${w.fullName} ${w.employeeCode} ${w.cosNumber} ${w.visaType} ${w.branch}`.toLowerCase();
-            if (!hay.includes(q)) return false;
-          }
-          return true;
-        })
-        .map((w) => {
-          const d = getDaysUntilExpiry(w.visaExpiry);
-          return [
+      const matched = workers.filter((w) => {
+        if (branchFilter !== "All" && w.branch !== branchFilter) return false;
+        if (q) {
+          const hay = `${w.fullName} ${w.employeeCode} ${w.cosNumber} ${w.visaType} ${w.branch}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      const rows = matched.map((w) => {
+        const d = getDaysUntilExpiry(w.visaExpiry);
+        return {
+          cells: [
             w.employeeCode,
             w.fullName,
             w.nationality,
@@ -84,8 +86,11 @@ export function ReportsView() {
             d === null ? "—" : d < 0 ? `Expired (${Math.abs(d)}d)` : `${d}d`,
             w.rightToWorkVerified ? "Verified" : "Pending",
             w.visaStatus,
-          ];
-        });
+          ],
+          href: `/workers?focus=${w.id}`,
+          actionLabel: "View Worker",
+        };
+      });
 
       return {
         title: "Worker Compliance & Visa Expiry Report",
@@ -141,19 +146,23 @@ export function ReportsView() {
         })
         .map((c) => {
           const pay = resolveCosPayment(c);
-          return [
-            c.cosNumber,
-            c.cosType,
-            c.workerName || "Unassigned",
-            `${c.jobTitle} (${c.socCode})`,
-            c.branch,
-            formatCurrencyGbp(c.salaryGbp),
-            formatCurrencyGbp(pay.totalAmountGbp),
-            pay.paymentStatus,
-            formatDate(c.issueDate),
-            formatDate(c.expiryDate),
-            c.status,
-          ];
+          return {
+            cells: [
+              c.cosNumber,
+              c.cosType,
+              c.workerName || "Unassigned",
+              `${c.jobTitle} (${c.socCode})`,
+              c.branch,
+              formatCurrencyGbp(c.salaryGbp),
+              formatCurrencyGbp(pay.totalAmountGbp),
+              pay.paymentStatus,
+              formatDate(c.issueDate),
+              formatDate(c.expiryDate),
+              c.status,
+            ],
+            href: "/cos",
+            actionLabel: "Open CoS",
+          };
         });
 
       return {
@@ -200,17 +209,21 @@ export function ReportsView() {
           }
           return true;
         })
-        .map((a) => [
-          a.referenceNumber,
-          a.workerName,
-          a.applicationType,
-          a.visaRoute,
-          a.cosNumber || "—",
-          a.priority,
-          formatDate(a.targetDate),
-          a.assignedOfficer,
-          a.status,
-        ]);
+        .map((a) => ({
+          cells: [
+            a.referenceNumber,
+            a.workerName,
+            a.applicationType,
+            a.visaRoute,
+            a.cosNumber || "—",
+            a.priority,
+            formatDate(a.targetDate),
+            a.assignedOfficer,
+            a.status,
+          ],
+          href: "/applications",
+          actionLabel: "Open Case",
+        }));
 
       return {
         title: "UKVI Visa Applications Pipeline Report",
@@ -258,16 +271,20 @@ export function ReportsView() {
           }
           return true;
         })
-        .map((d) => [
-          d.workerName,
-          d.docType,
-          d.fileName,
-          d.format.toUpperCase(),
-          d.expiryDate ? formatDate(d.expiryDate) : "No Expiry",
-          d.uploadedByName,
-          formatDateTime(d.uploadedAt),
-          d.verified ? "Verified" : "Pending",
-        ]);
+        .map((d) => ({
+          cells: [
+            d.workerName,
+            d.docType,
+            d.fileName,
+            d.format.toUpperCase(),
+            d.expiryDate ? formatDate(d.expiryDate) : "No Expiry",
+            d.uploadedByName,
+            formatDateTime(d.uploadedAt),
+            d.verified ? "Verified" : "Pending",
+          ],
+          href: d.workerId ? `/workers?focus=${d.workerId}` : "/workers",
+          actionLabel: "Open Vault",
+        }));
 
       return {
         title: "Document Vault Compliance Report",
@@ -310,15 +327,19 @@ export function ReportsView() {
         }
         return true;
       })
-      .map((l) => [
-        formatDateTime(l.createdAt),
-        l.actorName,
-        l.actorRole,
-        l.action,
-        l.entityType,
-        l.entityName,
-        l.details,
-      ]);
+      .map((l) => ({
+        cells: [
+          formatDateTime(l.createdAt),
+          l.actorName,
+          l.actorRole,
+          l.action,
+          l.entityType,
+          l.entityName,
+          l.details,
+        ],
+        href: "/settings?tab=audit",
+        actionLabel: "Manage Logs",
+      }));
 
     return {
       title: "System Security & Audit Trail Report",
@@ -365,10 +386,16 @@ export function ReportsView() {
   const sortedRows = useMemo(() => {
     const colIdx = Number(sortField.replace("col", "")) || 0;
     const dir = sortDir === "asc" ? 1 : -1;
-    return [...reportPayload.rows].sort((a, b) =>
-      String(a[colIdx] ?? "").localeCompare(String(b[colIdx] ?? "")) * dir
+    return [...reportPayload.rows].sort(
+      (a, b) =>
+        String(a.cells[colIdx] ?? "").localeCompare(String(b.cells[colIdx] ?? "")) * dir
     );
   }, [reportPayload.rows, sortField, sortDir]);
+
+  const sortedCellRows = useMemo(
+    () => sortedRows.map((r) => r.cells),
+    [sortedRows]
+  );
 
   const paginatedRows = useMemo(() => {
     const start = (page - 1) * pageSize;
@@ -400,7 +427,7 @@ export function ReportsView() {
         generatedBy: `${actor.name} (${actor.role})`,
         summaryCards: reportPayload.summaryCards,
         columns: reportPayload.columns,
-        rows: sortedRows,
+        rows: sortedCellRows,
         fileName: `sponsorpro-${reportType}-report-${new Date().toISOString().slice(0, 10)}.pdf`,
       });
       await writeAuditLog(actor, {
@@ -408,7 +435,7 @@ export function ReportsView() {
         entityType: "Report",
         entityId: reportType,
         entityName: reportPayload.title,
-        details: `Exported PDF report (${sortedRows.length} rows)`,
+        details: `Exported PDF report (${sortedCellRows.length} rows)`,
       });
       pushToast("success", "Branded PDF compliance report downloaded.");
     } catch (err) {
@@ -436,7 +463,7 @@ export function ReportsView() {
           {
             sheetName: reportType.toUpperCase(),
             columns: reportPayload.columns,
-            rows: sortedRows,
+            rows: sortedCellRows,
           },
           {
             sheetName: "Summary Metrics",
@@ -450,7 +477,7 @@ export function ReportsView() {
         entityType: "Report",
         entityId: reportType,
         entityName: reportPayload.title,
-        details: `Exported Excel workbook (${sortedRows.length} rows)`,
+        details: `Exported Excel workbook (${sortedCellRows.length} rows)`,
       });
       pushToast("success", "Formatted Excel (.xlsx) workbook downloaded.");
     } catch (err) {
@@ -471,7 +498,7 @@ export function ReportsView() {
     const escape = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const csv = [
       reportPayload.columns.map(escape).join(","),
-      ...sortedRows.map((row) => row.map(escape).join(",")),
+      ...sortedCellRows.map((row) => row.map(escape).join(",")),
     ].join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -485,7 +512,7 @@ export function ReportsView() {
       entityType: "Report",
       entityId: reportType,
       entityName: reportPayload.title,
-      details: `Exported CSV report (${sortedRows.length} rows)`,
+      details: `Exported CSV report (${sortedCellRows.length} rows)`,
     }).catch(() => {});
     pushToast("success", "CSV compliance report downloaded.");
   };
@@ -650,13 +677,16 @@ export function ReportsView() {
                         />
                       </th>
                     ))}
+                    <th className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-500 no-print">
+                      Record
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {paginatedRows.map((row, rIdx) => (
+                  {paginatedRows.map((item, rIdx) => (
                     <tr key={rIdx} className="hover:bg-slate-50/80">
-                      {row.map((cell, cIdx) => {
-                        const isLast = cIdx === row.length - 1;
+                      {item.cells.map((cell, cIdx) => {
+                        const isLast = cIdx === item.cells.length - 1;
                         return (
                           <td key={cIdx} className="px-4 py-3 whitespace-nowrap">
                             {isLast && reportType !== "audit" ? (
@@ -669,27 +699,45 @@ export function ReportsView() {
                           </td>
                         );
                       })}
+                      <td className="px-4 py-3 text-right whitespace-nowrap no-print">
+                        <Link
+                          href={item.href}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1a365d] hover:bg-slate-50"
+                        >
+                          <ExternalLink className="h-3 w-3 text-[#d4af37]" />
+                          {item.actionLabel}
+                        </Link>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
             <div className="divide-y divide-slate-200 md:hidden">
-              {paginatedRows.map((row, rIdx) => (
-                <div key={rIdx} className="p-4 space-y-1.5 text-xs">
+              {paginatedRows.map((item, rIdx) => (
+                <div key={rIdx} className="p-4 space-y-2 text-xs">
                   <div className="flex items-start justify-between gap-2">
                     <span className="font-semibold text-slate-900">
-                      {String(row[1] ?? row[0])}
+                      {String(item.cells[1] ?? item.cells[0])}
                     </span>
-                    <StatusBadge label={String(row[row.length - 1])} />
+                    <StatusBadge label={String(item.cells[item.cells.length - 1])} />
                   </div>
                   <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-slate-600">
                     {reportPayload.columns.slice(0, -1).map((col, i) => (
                       <div key={col} className="truncate">
                         <span className="text-slate-400">{col}: </span>
-                        <span className="font-medium text-slate-700">{String(row[i] ?? "—")}</span>
+                        <span className="font-medium text-slate-700">{String(item.cells[i] ?? "—")}</span>
                       </div>
                     ))}
+                  </div>
+                  <div className="pt-1 no-print">
+                    <Link
+                      href={item.href}
+                      className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-[#1a365d] hover:bg-slate-100"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5 text-[#d4af37]" />
+                      {item.actionLabel}
+                    </Link>
                   </div>
                 </div>
               ))}

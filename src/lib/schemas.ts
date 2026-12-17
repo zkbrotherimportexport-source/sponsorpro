@@ -219,6 +219,7 @@ export const orgSettingsSchema = z.object({
   contactPhone: z.string().trim().optional().default(""),
   ukAddress: z.string().trim().optional().default(""),
   intlAddress: z.string().trim().optional().default(""),
+  auditClearedBefore: z.string().trim().optional().default(""),
 });
 
 export const quotaSettingsSchema = z.object({

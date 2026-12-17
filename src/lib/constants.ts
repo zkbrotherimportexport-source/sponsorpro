@@ -27,6 +27,7 @@ export const DEFAULT_ORG_SETTINGS: OrgSettings = {
   contactPhone: "",
   ukAddress: "",
   intlAddress: "",
+  auditClearedBefore: "",
   updatedAt: new Date().toISOString(),
 };
 

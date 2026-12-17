@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Columns3,
+  Edit3,
   FileCheck2,
   Filter,
   Mail,
@@ -72,6 +73,7 @@ export function ApplicationsView() {
 
   const [viewMode, setViewMode] = useState<"table" | "board">("table");
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingApp, setEditingApp] = useState<ApplicationRecord | null>(null);
   const [reviewApp, setReviewApp] = useState<ApplicationRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ApplicationRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -105,6 +107,7 @@ export function ApplicationsView() {
   };
 
   const openCreateModal = (preselectedWorkerId = "") => {
+    setEditingApp(null);
     setFormErr(null);
     setRefNum(`APP-SP-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`);
     const targetWorker =
@@ -125,12 +128,27 @@ export function ApplicationsView() {
     setCreateOpen(true);
   };
 
+  const openEditModal = (app: ApplicationRecord) => {
+    setEditingApp(app);
+    setFormErr(null);
+    setRefNum(app.referenceNumber);
+    setWorkerId(app.workerId);
+    setVisaRoute(app.visaRoute);
+    setAppType(app.applicationType);
+    setCosNumber(app.cosNumber || "");
+    setPriority(app.priority);
+    setTargetDate(app.targetDate || "");
+    setAssignedOfficer(app.assignedOfficer || "");
+    setReviewNotes(app.reviewNotes || "");
+    setCreateOpen(true);
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormErr(null);
     if (!actor) {
       setFormErr(
-        permissionError || syncError || "Account sync is required before creating applications."
+        permissionError || syncError || "Account sync is required before saving applications."
       );
       return;
     }
@@ -150,10 +168,10 @@ export function ApplicationsView() {
       applicationType: appType,
       cosNumber,
       priority,
-      status: "Draft",
+      status: editingApp ? editingApp.status : "Draft",
       targetDate,
-      submittedDate: "",
-      decisionDate: "",
+      submittedDate: editingApp?.submittedDate || "",
+      decisionDate: editingApp?.decisionDate || "",
       assignedOfficer,
       reviewNotes,
     });
@@ -165,29 +183,57 @@ export function ApplicationsView() {
 
     setSaving(true);
     try {
-      await createApplication(
-        {
-          ...parsed.data,
-          checklist: {
-            ...DEFAULT_CHECKLIST,
-            cosAssigned: Boolean(parsed.data.cosNumber),
+      if (editingApp) {
+        await updateApplication(
+          editingApp.id,
+          {
+            referenceNumber: parsed.data.referenceNumber,
+            workerId: parsed.data.workerId,
+            workerName: parsed.data.workerName,
+            workerEmail: parsed.data.workerEmail,
+            visaRoute: parsed.data.visaRoute,
+            applicationType: parsed.data.applicationType,
+            cosNumber: parsed.data.cosNumber,
+            priority: parsed.data.priority,
+            targetDate: parsed.data.targetDate,
+            assignedOfficer: parsed.data.assignedOfficer,
+            reviewNotes: parsed.data.reviewNotes,
           },
-          stageHistory: [
-            {
-              stage: "Draft",
-              actorName: actor.name,
-              actorRole: actor.role,
-              note: reviewNotes || "Application drafted",
-              timestamp: new Date().toISOString(),
+          actor,
+          "UPDATE",
+          `Updated application details for ${parsed.data.referenceNumber}`
+        );
+        pushToast("success", `Updated application ${parsed.data.referenceNumber}.`);
+      } else {
+        await createApplication(
+          {
+            ...parsed.data,
+            checklist: {
+              ...DEFAULT_CHECKLIST,
+              cosAssigned: Boolean(parsed.data.cosNumber),
             },
-          ],
-        },
-        actor
-      );
-      pushToast("success", `Created application ${parsed.data.referenceNumber}.`);
+            stageHistory: [
+              {
+                stage: "Draft",
+                actorName: actor.name,
+                actorRole: actor.role,
+                note: reviewNotes || "Application drafted",
+                timestamp: new Date().toISOString(),
+              },
+            ],
+          },
+          actor
+        );
+        pushToast("success", `Created application ${parsed.data.referenceNumber}.`);
+      }
       setCreateOpen(false);
     } catch (err) {
-      setFormErr(getFriendlyErrorMessage(err, "Failed to create application."));
+      setFormErr(
+        getFriendlyErrorMessage(
+          err,
+          editingApp ? "Failed to update application." : "Failed to create application."
+        )
+      );
     } finally {
       setSaving(false);
     }
@@ -759,21 +805,36 @@ export function ApplicationsView() {
                           <StatusBadge label={app.status} />
                         </td>
                         <td className="px-4 py-3.5 text-right">
-                          <div className="flex justify-end gap-1.5">
+                          <div className="flex justify-end gap-1">
                             <button
                               type="button"
                               onClick={() => openReview(app)}
                               className="inline-flex items-center gap-1 rounded-lg bg-[#1a365d] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#13294b]"
+                              aria-label={`Open workflow for ${app.referenceNumber}`}
                             >
                               <ClipboardCheck className="h-3.5 w-3.5 text-[#d4af37]" />
                               Workflow
                             </button>
+                            {permissions.canCreateApplications &&
+                              (permissions.canApproveApplications ||
+                                !["Approved", "Rejected"].includes(app.status)) && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(app)}
+                                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#1a365d]"
+                                  title={`Edit ${app.referenceNumber}`}
+                                  aria-label={`Edit ${app.referenceNumber}`}
+                                >
+                                  <Edit3 className="h-4 w-4" />
+                                </button>
+                              )}
                             {permissions.canDeleteWorkers && (
                               <button
                                 type="button"
                                 onClick={() => setDeleteTarget(app)}
                                 className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                                title="Delete"
+                                title={`Delete ${app.referenceNumber}`}
+                                aria-label={`Delete ${app.referenceNumber}`}
                               >
                                 <Trash2 className="h-4 w-4" />
                               </button>
@@ -789,7 +850,7 @@ export function ApplicationsView() {
 
             <div className="divide-y divide-slate-200 md:hidden">
               {paginated.map((app) => (
-                <div key={app.id} className="p-4 space-y-2">
+                <div key={app.id} className="p-4 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="font-mono text-xs font-bold text-[#1a365d]">
@@ -805,13 +866,39 @@ export function ApplicationsView() {
                     {app.applicationType} · {app.visaRoute} · Target{" "}
                     {formatDate(app.targetDate)}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => openReview(app)}
-                    className="w-full rounded-lg bg-[#1a365d] py-1.5 text-xs font-semibold text-white"
-                  >
-                    Open Review &amp; Approval
-                  </button>
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => openReview(app)}
+                      className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1a365d] px-3 text-xs font-semibold text-white"
+                    >
+                      <ClipboardCheck className="h-3.5 w-3.5 text-[#d4af37]" />
+                      Workflow
+                    </button>
+                    {permissions.canCreateApplications &&
+                      (permissions.canApproveApplications ||
+                        !["Approved", "Rejected"].includes(app.status)) && (
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(app)}
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                          Edit
+                        </button>
+                      )}
+                    {permissions.canDeleteWorkers && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(app)}
+                        className="inline-flex h-8 items-center justify-center rounded-lg border border-rose-200 px-2.5 text-rose-600 hover:bg-rose-50"
+                        aria-label={`Delete ${app.referenceNumber}`}
+                        title={`Delete ${app.referenceNumber}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -828,13 +915,24 @@ export function ApplicationsView() {
       </div>
       )}
 
-      {/* Create Application Modal */}
+      {/* Create / Edit Application Modal */}
       <Modal
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => {
+          setCreateOpen(false);
+          setEditingApp(null);
+        }}
         size="lg"
-        title="Start New Sponsorship Application"
-        subtitle="Creates a tracked UKVI application workflow linked to a sponsored worker"
+        title={
+          editingApp
+            ? `Edit Application · ${editingApp.referenceNumber}`
+            : "Start New Sponsorship Application"
+        }
+        subtitle={
+          editingApp
+            ? "Update application metadata, linked CoS, SLA target, or assigned officer"
+            : "Creates a tracked UKVI application workflow linked to a sponsored worker"
+        }
       >
         <form onSubmit={handleCreate} className="space-y-4">
           {formErr && (
@@ -970,22 +1068,29 @@ export function ApplicationsView() {
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setCreateOpen(false)}
-              className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-xl bg-[#1a365d] px-5 py-2 text-xs font-semibold text-white"
-            >
-              {saving ? "Creating..." : "Create Draft Application"}
-            </button>
-          </div>
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setCreateOpen(false);
+                  setEditingApp(null);
+                }}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-xl bg-[#1a365d] px-5 py-2 text-xs font-semibold text-white"
+              >
+                {saving
+                  ? "Saving..."
+                  : editingApp
+                    ? "Save Application Changes"
+                    : "Create Draft Application"}
+              </button>
+            </div>
         </form>
       </Modal>
 
@@ -1014,9 +1119,27 @@ export function ApplicationsView() {
                   <span className="text-xs font-medium text-slate-500">Current Stage:</span>
                   <StatusBadge label={reviewApp.status} />
                 </div>
-                <span className="text-xs text-slate-500">
-                  Target Date: <strong>{formatDate(reviewApp.targetDate)}</strong>
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-slate-500">
+                    Target Date: <strong>{formatDate(reviewApp.targetDate)}</strong>
+                  </span>
+                  {permissions.canCreateApplications &&
+                    (permissions.canApproveApplications ||
+                      !["Approved", "Rejected"].includes(reviewApp.status)) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = reviewApp;
+                          setReviewApp(null);
+                          openEditModal(target);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1a365d] hover:bg-slate-100"
+                      >
+                        <Edit3 className="h-3 w-3" />
+                        Edit Details
+                      </button>
+                    )}
+                </div>
               </div>
 
               <div className="grid grid-cols-5 gap-1.5 pt-1 text-center text-[10px] font-semibold">

@@ -245,13 +245,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         >
           <Link href="/" className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
-              <img
-                src={PORTAL_BRAND.logoPath}
-                alt={PORTAL_BRAND.appName}
-                className="h-full w-full object-contain"
-              />
-            </div>
+            <img
+              src={PORTAL_BRAND.logoPath}
+              alt={PORTAL_BRAND.appName}
+              className="h-9 w-auto shrink-0 object-contain"
+            />
             {!sidebarCollapsed && (
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
@@ -543,6 +541,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={() => setQuickAddOpen((v) => !v)}
+                  aria-expanded={quickAddOpen}
+                  aria-haspopup="menu"
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#1a365d] px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#13294b]"
                 >
                   <Plus className="h-3.5 w-3.5 text-[#d4af37]" />
@@ -616,6 +616,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => setNotifOpen((v) => !v)}
+                aria-expanded={notifOpen}
                 className="relative rounded-xl border border-slate-200 bg-white p-2 text-slate-600 transition hover:bg-slate-50 hover:text-[#1a365d]"
                 title="Alerts & Expiry Reminders"
                 aria-label="Notifications"

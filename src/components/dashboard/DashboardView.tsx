@@ -24,6 +24,7 @@ import { StatusBadge } from "@/components/ui/Badge";
 import { ToastStack, type ToastMessage } from "@/components/ui/Toast";
 import { seedComplianceData } from "@/lib/firebase/seed";
 import { getTotalQuotaCap } from "@/lib/constants";
+import { partitionAuditLogsByCutoff } from "@/lib/log-utils";
 import {
   saveAlertLog,
   updateWorker,
@@ -167,6 +168,11 @@ export function DashboardView() {
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5);
   }, [filteredWorkers]);
+
+  const recentAuditLogs = useMemo(
+    () => partitionAuditLogsByCutoff(auditLogs, orgSettings.auditClearedBefore, false).visible,
+    [auditLogs, orgSettings.auditClearedBefore]
+  );
 
   const handleSeed = async () => {
     if (!actor) {
@@ -362,43 +368,43 @@ export function DashboardView() {
         </div>
       </div>
 
-      {/* Executive KPI Cards (Always Above the Fold) */}
+      {/* Executive KPI Cards (Always Above the Fold — 2x2 on mobile, 4-up on desktop) */}
       {syncing && workers.length === 0 ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
           {[1, 2, 3, 4].map((i) => (
             <div
               key={i}
-              className="h-32 animate-pulse rounded-2xl border border-slate-200 bg-white p-5"
+              className="h-28 animate-pulse rounded-2xl border border-slate-200 bg-white p-3.5 sm:h-32 sm:p-5"
             >
-              <div className="h-3 w-24 rounded bg-slate-200" />
-              <div className="mt-4 h-7 w-16 rounded bg-slate-200" />
-              <div className="mt-4 h-2.5 w-32 rounded bg-slate-100" />
+              <div className="h-3 w-20 rounded bg-slate-200 sm:w-24" />
+              <div className="mt-3 h-7 w-14 rounded bg-slate-200 sm:mt-4 sm:w-16" />
+              <div className="mt-3 h-2.5 w-24 rounded bg-slate-100 sm:mt-4 sm:w-32" />
             </div>
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
           <Link
             href="/workers"
-            className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-[#1a365d]/30 hover:shadow-md"
+            className="group rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs transition hover:border-[#1a365d]/30 hover:shadow-md sm:p-5"
           >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <div className="flex items-start justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 leading-tight sm:text-xs">
                 Sponsored Workers
               </span>
-              <span className="rounded-xl bg-[#1a365d]/10 p-2 text-[#1a365d] transition group-hover:bg-[#1a365d] group-hover:text-white">
-                <Users className="h-4.5 w-4.5" />
+              <span className="shrink-0 rounded-lg bg-[#1a365d]/10 p-1.5 text-[#1a365d] transition group-hover:bg-[#1a365d] group-hover:text-white sm:rounded-xl sm:p-2">
+                <Users className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
               </span>
             </div>
-            <div className="mt-3 flex items-baseline gap-2">
-              <span className="text-3xl font-bold text-slate-900 tabular-nums">
+            <div className="mt-2.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 sm:mt-3">
+              <span className="text-2xl font-bold text-slate-900 tabular-nums sm:text-3xl">
                 {workers.length}
               </span>
-              <span className="text-xs font-medium text-emerald-600">
+              <span className="text-[11px] font-medium text-emerald-600 sm:text-xs">
                 {workers.filter((w) => w.visaStatus === "Active").length} active
               </span>
             </div>
-            <div className="mt-2 flex items-center justify-between text-xs text-slate-500">
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-slate-500 sm:text-xs">
               <span>Sponsored payroll</span>
               <span className="font-semibold text-slate-700 tabular-nums">
                 {formatCurrencyGbp(annualPayroll)}/yr
@@ -408,25 +414,25 @@ export function DashboardView() {
 
           <Link
             href="/workers?expiry=90d"
-            className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-rose-300 hover:shadow-md"
+            className="group rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs transition hover:border-rose-300 hover:shadow-md sm:p-5"
           >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <div className="flex items-start justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 leading-tight sm:text-xs">
                 Visa Expiries (≤90d)
               </span>
-              <span className="rounded-xl bg-rose-50 p-2 text-rose-600 transition group-hover:bg-rose-600 group-hover:text-white">
-                <Clock className="h-4.5 w-4.5" />
+              <span className="shrink-0 rounded-lg bg-rose-50 p-1.5 text-rose-600 transition group-hover:bg-rose-600 group-hover:text-white sm:rounded-xl sm:p-2">
+                <Clock className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
               </span>
             </div>
-            <div className="mt-3 flex items-baseline gap-2">
-              <span className="text-3xl font-bold text-slate-900 tabular-nums">
+            <div className="mt-2.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 sm:mt-3">
+              <span className="text-2xl font-bold text-slate-900 tabular-nums sm:text-3xl">
                 {expiringWithin90.length}
               </span>
-              <span className="text-xs font-semibold text-rose-600 tabular-nums">
+              <span className="text-[11px] font-semibold text-rose-600 tabular-nums sm:text-xs">
                 {buckets.expired.length + buckets["7d"].length} critical (≤7d)
               </span>
             </div>
-            <div className="mt-2 flex items-center justify-between text-xs text-slate-500">
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-slate-500 sm:text-xs">
               <span>Alerts logged</span>
               <span className="font-semibold text-slate-700 tabular-nums">
                 {alerts.filter((a) => a.status === "Sent").length} sent
@@ -436,22 +442,22 @@ export function DashboardView() {
 
           <Link
             href="/cos"
-            className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-amber-300 hover:shadow-md"
+            className="group rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs transition hover:border-amber-300 hover:shadow-md sm:p-5"
           >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <div className="flex items-start justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 leading-tight sm:text-xs">
                 Active CoS &amp; Quota
               </span>
-              <span className="rounded-xl bg-amber-50 p-2 text-[#b78916] transition group-hover:bg-[#d4af37] group-hover:text-white">
-                <Award className="h-4.5 w-4.5" />
+              <span className="shrink-0 rounded-lg bg-amber-50 p-1.5 text-[#b78916] transition group-hover:bg-[#d4af37] group-hover:text-white sm:rounded-xl sm:p-2">
+                <Award className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
               </span>
             </div>
-            <div className="mt-3 flex items-baseline gap-2">
-              <span className="text-3xl font-bold text-slate-900 tabular-nums">
+            <div className="mt-2.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 sm:mt-3">
+              <span className="text-2xl font-bold text-slate-900 tabular-nums sm:text-3xl">
                 {activeCosCount}
               </span>
-              <span className="text-xs font-medium text-slate-600 tabular-nums">
-                active · {totalQuotaUsed}/{totalQuotaCap} used
+              <span className="text-[11px] font-medium text-slate-600 tabular-nums sm:text-xs">
+                {totalQuotaUsed}/{totalQuotaCap} used
               </span>
             </div>
             <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100">
@@ -464,26 +470,26 @@ export function DashboardView() {
 
           <Link
             href="/applications"
-            className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-sky-300 hover:shadow-md"
+            className="group rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs transition hover:border-sky-300 hover:shadow-md sm:p-5"
           >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Pending Applications
+            <div className="flex items-start justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 leading-tight sm:text-xs">
+                Pending Apps
               </span>
-              <span className="rounded-xl bg-sky-50 p-2 text-sky-600 transition group-hover:bg-sky-600 group-hover:text-white">
-                <FileCheck2 className="h-4.5 w-4.5" />
+              <span className="shrink-0 rounded-lg bg-sky-50 p-1.5 text-sky-600 transition group-hover:bg-sky-600 group-hover:text-white sm:rounded-xl sm:p-2">
+                <FileCheck2 className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
               </span>
             </div>
-            <div className="mt-3 flex items-baseline gap-2">
-              <span className="text-3xl font-bold text-slate-900 tabular-nums">
+            <div className="mt-2.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 sm:mt-3">
+              <span className="text-2xl font-bold text-slate-900 tabular-nums sm:text-3xl">
                 {pendingApps.length}
               </span>
-              <span className="text-xs font-medium text-sky-700 tabular-nums">
+              <span className="text-[11px] font-medium text-sky-700 tabular-nums sm:text-xs">
                 {applications.filter((a) => a.status === "Submitted to UKVI").length} at UKVI
               </span>
             </div>
-            <div className="mt-2 flex items-center justify-between text-xs text-slate-500">
-              <span>Right-to-Work compliance</span>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-slate-500 sm:text-xs">
+              <span>RTW compliance</span>
               <span className="font-semibold text-emerald-700 tabular-nums">
                 {rtwRate}% verified
               </span>
@@ -902,12 +908,12 @@ export function DashboardView() {
             </Link>
           </div>
           <div className="divide-y divide-slate-100">
-            {auditLogs.length === 0 ? (
+            {recentAuditLogs.length === 0 ? (
               <div className="px-5 py-8 text-center text-xs text-slate-500">
-                Audit activity events will stream here in real time as actions occur.
+                No active audit events in the current view.
               </div>
             ) : (
-              auditLogs.slice(0, 7).map((log) => (
+              recentAuditLogs.slice(0, 7).map((log) => (
                 <div
                   key={log.id}
                   className="flex flex-col gap-1 px-5 py-3 sm:flex-row sm:items-center sm:justify-between"

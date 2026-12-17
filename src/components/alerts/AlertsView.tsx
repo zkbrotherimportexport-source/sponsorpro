@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import {
   BellRing,
   CheckCheck,
@@ -10,17 +11,22 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  Trash2,
   Zap,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Pagination } from "@/components/ui/Pagination";
 import { SortHeader } from "@/components/ui/SortHeader";
 import { ToastStack, type ToastMessage } from "@/components/ui/Toast";
+import { selectAlertsForClear, type AlertClearScope } from "@/lib/log-utils";
 import { manualAlertSchema } from "@/lib/schemas";
 import {
+  clearAlertLogs,
+  deleteAlertLog,
   markAlertRead,
   saveAlertLog,
   updateWorker,
@@ -33,7 +39,7 @@ import {
   getFriendlyErrorMessage,
   getReminderMilestone,
 } from "@/lib/utils";
-import type { Worker } from "@/types";
+import type { AlertRecord, Worker } from "@/types";
 
 export function AlertsView() {
   const { actor, permissions, permissionError, getIdToken } = useAuth();
@@ -68,6 +74,14 @@ export function AlertsView() {
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
   const [sendingManual, setSendingManual] = useState(false);
+
+  const [viewAlert, setViewAlert] = useState<AlertRecord | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AlertRecord | null>(null);
+  const [deletingLog, setDeletingLog] = useState(false);
+  const [clearModalOpen, setClearModalOpen] = useState(false);
+  const [clearScope, setClearScope] = useState<AlertClearScope>("read");
+  const [clearingLogs, setClearingLogs] = useState(false);
+
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const pushToast = (type: "success" | "error", text: string) => {
@@ -128,6 +142,72 @@ export function AlertsView() {
       pushToast("success", `Marked ${unread.length} alerts as read.`);
     } catch (err) {
       pushToast("error", getFriendlyErrorMessage(err, "Failed to update alert status."));
+    }
+  };
+
+  const handleDeleteAlert = async () => {
+    if (!actor) {
+      pushToast(
+        "error",
+        permissionError || syncError || "Account sync is required before deleting alert logs."
+      );
+      return;
+    }
+    if (!permissions.canManageUsers || !deleteTarget) return;
+    setDeletingLog(true);
+    try {
+      await deleteAlertLog(
+        deleteTarget.id,
+        `${deleteTarget.workerName} (${deleteTarget.subject})`,
+        actor
+      );
+      pushToast("success", "Alert log entry deleted.");
+      if (viewAlert?.id === deleteTarget.id) setViewAlert(null);
+      setDeleteTarget(null);
+    } catch (err) {
+      pushToast("error", getFriendlyErrorMessage(err, "Failed to delete alert log."));
+    } finally {
+      setDeletingLog(false);
+    }
+  };
+
+  const alertsToClear = useMemo(
+    () => selectAlertsForClear(alerts, clearScope),
+    [alerts, clearScope]
+  );
+
+  const handleClearAlertLogs = async () => {
+    if (!actor) {
+      pushToast(
+        "error",
+        permissionError || syncError || "Account sync is required before clearing logs."
+      );
+      return;
+    }
+    if (!permissions.canManageUsers) return;
+    if (alertsToClear.length === 0) {
+      pushToast("error", "No alert logs match that selection.");
+      return;
+    }
+    setClearingLogs(true);
+    try {
+      const label =
+        clearScope === "all"
+          ? "All Delivery Logs"
+          : clearScope === "read"
+            ? "Read / Acknowledged Logs"
+            : "Failed Logs";
+      const removed = await clearAlertLogs(
+        alertsToClear.map((a) => a.id),
+        label,
+        actor
+      );
+      pushToast("success", `Cleared ${removed} alert log ${removed === 1 ? "entry" : "entries"}.`);
+      setClearModalOpen(false);
+    } catch (err) {
+      pushToast("error", getFriendlyErrorMessage(err, "Failed to clear alert logs."));
+    } finally {
+      setClearingLogs(false);
     }
   };
 
@@ -445,7 +525,7 @@ export function AlertsView() {
           </div>
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 self-start sm:self-auto">
             <BellRing className="h-3.5 w-3.5 shrink-0 text-[#1a365d]" />
-            CC: {integrationSettings.brevoComplianceCcEmail || orgSettings.contactEmail}
+            CC: {integrationSettings.brevoComplianceCcEmail || orgSettings.contactEmail || "Not set"}
           </span>
         </div>
 
@@ -555,7 +635,7 @@ export function AlertsView() {
             <Filter className="h-3.5 w-3.5 text-[#1a365d]" />
             Email Delivery &amp; Message Log
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             {(localSearch || thresholdFilter !== "All" || statusFilter !== "All") && (
               <button
                 type="button"
@@ -579,6 +659,19 @@ export function AlertsView() {
               >
                 <CheckCheck className="h-3.5 w-3.5" />
                 Mark All Read
+              </button>
+            )}
+            {permissions.canManageUsers && alerts.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setClearScope(alerts.some((a) => a.read) ? "read" : "all");
+                  setClearModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Clear Logs ({alerts.length})
               </button>
             )}
           </div>
@@ -655,7 +748,7 @@ export function AlertsView() {
                       <SortHeader label="Timestamp" field="createdAt" sortField={sortField} sortDir={sortDir} onSort={handleSort} />
                     </th>
                     <th className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                      Acknowledge
+                      Actions
                     </th>
                   </tr>
                 </thead>
@@ -682,18 +775,41 @@ export function AlertsView() {
                         {formatDateTime(al.createdAt)}
                       </td>
                       <td className="px-4 py-3.5 text-right">
-                        {!al.read ? (
+                        <div className="flex items-center justify-end gap-1">
                           <button
                             type="button"
-                            onClick={() => void markAlertRead(al.id, true)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-[#1a365d] hover:bg-slate-50"
+                            onClick={() => setViewAlert(al)}
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#1a365d]"
+                            title={`View alert ${al.subject}`}
+                            aria-label={`View alert ${al.subject}`}
                           >
-                            <CheckCheck className="h-3.5 w-3.5" />
-                            Mark Read
+                            <Eye className="h-4 w-4" />
                           </button>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">Read</span>
-                        )}
+                          {!al.read ? (
+                            <button
+                              type="button"
+                              onClick={() => void markAlertRead(al.id, true)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-[#1a365d] hover:bg-slate-50 whitespace-nowrap"
+                              aria-label={`Mark read ${al.subject}`}
+                            >
+                              <CheckCheck className="h-3.5 w-3.5" />
+                              Mark Read
+                            </button>
+                          ) : (
+                            <span className="px-1.5 text-[11px] text-slate-400">Read</span>
+                          )}
+                          {permissions.canManageUsers && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(al)}
+                              className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                              title={`Delete alert log ${al.subject}`}
+                              aria-label={`Delete alert log ${al.subject}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -703,7 +819,7 @@ export function AlertsView() {
 
             <div className="divide-y divide-slate-200 md:hidden">
               {paginatedAlerts.map((al) => (
-                <div key={al.id} className="p-4 space-y-2">
+                <div key={al.id} className="p-4 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="text-sm font-semibold text-slate-900">{al.workerName}</div>
@@ -712,18 +828,42 @@ export function AlertsView() {
                     <StatusBadge label={al.status} />
                   </div>
                   <div className="text-xs font-medium text-slate-800">{al.subject}</div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-500">
+                  <div className="text-[11px] text-slate-500 line-clamp-2">
+                    {al.errorMessage ? `Error: ${al.errorMessage}` : al.messagePreview}
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
                     <span>{formatDateTime(al.createdAt)}</span>
-                    {!al.read ? (
+                    <StatusBadge label={al.threshold} dot={false} className="text-[10px]" />
+                  </div>
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setViewAlert(al)}
+                      className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1a365d] px-3 text-xs font-semibold text-white"
+                    >
+                      <Eye className="h-3.5 w-3.5 text-[#d4af37]" />
+                      View Message
+                    </button>
+                    {!al.read && (
                       <button
                         type="button"
                         onClick={() => void markAlertRead(al.id, true)}
-                        className="font-semibold text-[#1a365d]"
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-[#1a365d]"
                       >
-                        Mark Read
+                        <CheckCheck className="h-3.5 w-3.5" />
+                        Read
                       </button>
-                    ) : (
-                      <span>Read</span>
+                    )}
+                    {permissions.canManageUsers && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(al)}
+                        className="inline-flex h-8 items-center justify-center rounded-lg border border-rose-200 px-2.5 text-rose-600 hover:bg-rose-50"
+                        aria-label={`Delete alert log ${al.subject}`}
+                        title={`Delete alert log ${al.subject}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     )}
                   </div>
                 </div>
@@ -866,7 +1006,7 @@ export function AlertsView() {
                 </div>
               </div>
               <div className="space-y-3 bg-white p-5 text-slate-700">
-                <div className="rounded-lg border-l-4 border-amber-500 bg-amber-50 px-3.5 py-2.5 font-semibold text-slate-900">
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 font-semibold text-amber-950">
                   {previewItem.days < 0
                     ? `EXPIRED ${Math.abs(previewItem.days)} DAYS AGO`
                     : `EXPIRES IN ${previewItem.days} DAYS`}{" "}
@@ -928,6 +1068,219 @@ export function AlertsView() {
           </div>
         )}
       </Modal>
+
+      {/* Alert Log Details Modal */}
+      <Modal
+        open={Boolean(viewAlert)}
+        onClose={() => setViewAlert(null)}
+        size="lg"
+        title={viewAlert ? viewAlert.subject : "Alert Log Details"}
+        subtitle={
+          viewAlert
+            ? `Sent to ${viewAlert.workerName} (${viewAlert.recipientEmail})`
+            : ""
+        }
+      >
+        {viewAlert && (
+          <div className="space-y-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge label={viewAlert.status} />
+                <StatusBadge label={viewAlert.threshold} dot={false} />
+                <StatusBadge label={viewAlert.channel} dot={false} tone="navy" />
+              </div>
+              <span className="text-slate-500 tabular-nums">
+                {formatDateTime(viewAlert.createdAt)}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 p-3.5 sm:grid-cols-2">
+              <div>
+                <span className="text-slate-400">Recipient: </span>
+                <strong className="text-slate-800">{viewAlert.recipientEmail}</strong>
+              </div>
+              <div>
+                <span className="text-slate-400">CC: </span>
+                <strong className="text-slate-800">{viewAlert.ccEmail || "None"}</strong>
+              </div>
+              <div>
+                <span className="text-slate-400">Sent By: </span>
+                <strong className="text-slate-800">{viewAlert.sentByName || "System"}</strong>
+              </div>
+              <div>
+                <span className="text-slate-400">Message ID: </span>
+                <span className="font-mono text-slate-700">
+                  {viewAlert.messageId || "—"}
+                </span>
+              </div>
+              {viewAlert.workerId && (
+                <div className="sm:col-span-2">
+                  <span className="text-slate-400">Linked Worker: </span>
+                  <Link
+                    href={`/workers?focus=${viewAlert.workerId}`}
+                    onClick={() => setViewAlert(null)}
+                    className="font-semibold text-[#1a365d] hover:underline"
+                  >
+                    Open {viewAlert.workerName} Profile →
+                  </Link>
+                </div>
+              )}
+            </div>
+
+            {viewAlert.errorMessage && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-rose-800">
+                <div className="font-semibold">Delivery Error</div>
+                <p className="mt-1 whitespace-pre-wrap">{viewAlert.errorMessage}</p>
+              </div>
+            )}
+
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Message Content
+              </div>
+              <p className="mt-1.5 whitespace-pre-wrap text-slate-700 leading-relaxed">
+                {viewAlert.messagePreview}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
+              <div className="flex flex-wrap gap-2">
+                {!viewAlert.read && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await markAlertRead(viewAlert.id, true);
+                      setViewAlert((prev) =>
+                        prev ? { ...prev, read: true, status: "Acknowledged" } : null
+                      );
+                      pushToast("success", "Alert marked as read.");
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#1a365d] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#13294b]"
+                  >
+                    <CheckCheck className="h-3.5 w-3.5" />
+                    Mark Read
+                  </button>
+                )}
+                {permissions.canManageUsers && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = viewAlert;
+                      setViewAlert(null);
+                      setDeleteTarget(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete Entry
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewAlert(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Clear Delivery Logs Modal */}
+      <Modal
+        open={clearModalOpen}
+        onClose={() => !clearingLogs && setClearModalOpen(false)}
+        size="md"
+        title="Clear Alert Delivery Logs"
+        subtitle="Remove old notification logs from the Alert History queue"
+      >
+        <div className="space-y-4 text-xs">
+          <div className="space-y-2">
+            {(
+              [
+                {
+                  id: "read" as const,
+                  label: "Clear Read / Acknowledged Logs Only",
+                  count: alerts.filter((a) => a.read).length,
+                  desc: "Keeps unread notifications and failed delivery alerts.",
+                },
+                {
+                  id: "failed" as const,
+                  label: "Clear Failed Logs Only",
+                  count: alerts.filter((a) => a.status === "Failed").length,
+                  desc: "Removes historical failed email attempts while retaining sent notices.",
+                },
+                {
+                  id: "all" as const,
+                  label: "Clear All Delivery Logs",
+                  count: alerts.length,
+                  desc: "Permanently deletes every log entry currently stored in Alerts & Messages.",
+                },
+              ]
+            ).map((opt) => (
+              <label
+                key={opt.id}
+                className={`flex cursor-pointer items-start justify-between gap-3 rounded-xl border p-3 transition ${
+                  clearScope === opt.id
+                    ? "border-[#1a365d] bg-slate-50"
+                    : "border-slate-200 hover:bg-slate-50/70"
+                }`}
+              >
+                <div className="flex items-start gap-2.5">
+                  <input
+                    type="radio"
+                    name="alertClearScope"
+                    checked={clearScope === opt.id}
+                    onChange={() => setClearScope(opt.id)}
+                    className="mt-0.5 h-4 w-4 text-[#1a365d]"
+                  />
+                  <div>
+                    <div className="font-semibold text-slate-900">{opt.label}</div>
+                    <div className="text-[11px] text-slate-500">{opt.desc}</div>
+                  </div>
+                </div>
+                <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-bold text-[#1a365d] border border-slate-200 tabular-nums">
+                  {opt.count}
+                </span>
+              </label>
+            ))}
+          </div>
+
+          <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+            <button
+              type="button"
+              disabled={clearingLogs}
+              onClick={() => setClearModalOpen(false)}
+              className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={clearingLogs || alertsToClear.length === 0}
+              onClick={() => void handleClearAlertLogs()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {clearingLogs
+                ? "Clearing..."
+                : `Clear ${alertsToClear.length} Log${alertsToClear.length === 1 ? "" : "s"}`}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteAlert}
+        busy={deletingLog}
+        title="Delete Alert Log Entry"
+        description={`Remove the alert log "${deleteTarget?.subject || ""}" for ${deleteTarget?.workerName || ""}?`}
+        confirmLabel="Delete Log"
+      />
 
       <ToastStack
         toasts={toasts}

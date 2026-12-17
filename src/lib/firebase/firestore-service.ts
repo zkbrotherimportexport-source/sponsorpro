@@ -902,10 +902,33 @@ export async function updateApplication(
     ? (existingSnap.data() as ApplicationRecord)
     : null;
 
+  const nextRefUpper =
+    typeof data.referenceNumber === "string"
+      ? data.referenceNumber.trim().toUpperCase()
+      : existing?.referenceNumber;
+
+  if (
+    nextRefUpper &&
+    existing &&
+    nextRefUpper !== (existing.referenceNumber || "").trim().toUpperCase()
+  ) {
+    await assertNoDuplicateApplication(nextRefUpper, id);
+  }
+
+  const normalizedData: Partial<ApplicationRecord> = {
+    ...data,
+    ...(typeof data.referenceNumber === "string"
+      ? { referenceNumber: nextRefUpper }
+      : {}),
+    ...(typeof data.cosNumber === "string"
+      ? { cosNumber: data.cosNumber.trim().toUpperCase() }
+      : {}),
+  };
+
   const now = new Date().toISOString();
   const batch = writeBatch(db);
   batch.update(doc(db, "applications", id), {
-    ...data,
+    ...normalizedData,
     updatedBy: actor.uid,
     updatedAt: now,
   });
@@ -1020,6 +1043,44 @@ export async function markAlertRead(id: string, read = true): Promise<void> {
   });
 }
 
+export async function deleteAlertLog(
+  id: string,
+  label: string,
+  actor: ActorMeta
+): Promise<void> {
+  await deleteDoc(doc(db, "alerts", id));
+  await writeAuditLog(actor, {
+    action: "DELETE",
+    entityType: "Alert",
+    entityId: id,
+    entityName: label,
+    details: `Deleted alert log entry (${label})`,
+  });
+}
+
+export async function clearAlertLogs(
+  ids: string[],
+  scopeLabel: string,
+  actor: ActorMeta
+): Promise<number> {
+  if (ids.length === 0) return 0;
+  const chunkSize = 400;
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    const chunk = ids.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    chunk.forEach((id) => batch.delete(doc(db, "alerts", id)));
+    await batch.commit();
+  }
+  await writeAuditLog(actor, {
+    action: "DELETE",
+    entityType: "Alert",
+    entityId: "bulk-clear",
+    entityName: `${ids.length} Alert Logs`,
+    details: `Cleared ${ids.length} alert log entries (${scopeLabel})`,
+  });
+  return ids.length;
+}
+
 // ---------- Settings & Team ----------
 
 export async function saveSettingsDoc<T extends object>(
@@ -1041,10 +1102,39 @@ export async function saveSettingsDoc<T extends object>(
   });
 }
 
+export async function setAuditLogsClearedBefore(
+  cutoffIso: string,
+  actor: ActorMeta
+): Promise<void> {
+  await setDoc(
+    doc(db, "settings", "organization"),
+    {
+      auditClearedBefore: cutoffIso,
+      updatedAt: new Date().toISOString(),
+    },
+    { merge: true }
+  );
+  await writeAuditLog(actor, {
+    action: "UPDATE",
+    entityType: "Settings",
+    entityId: "audit-clear",
+    entityName: cutoffIso ? "Cleared Audit Log View" : "Restored Audit Log View",
+    details: cutoffIso
+      ? `Archived audit trail entries recorded on or before ${cutoffIso}`
+      : "Restored all archived audit trail entries to active view",
+  });
+}
+
 export async function updateTeamUserRole(
   targetUid: string,
   targetName: string,
-  updates: { role?: UserRole; active?: boolean; department?: string },
+  updates: {
+    role?: UserRole;
+    active?: boolean;
+    department?: string;
+    fullName?: string;
+    phone?: string;
+  },
   actor: ActorMeta
 ): Promise<void> {
   await updateDoc(doc(db, "users", targetUid), {
@@ -1052,11 +1142,26 @@ export async function updateTeamUserRole(
     updatedAt: new Date().toISOString(),
   });
   await writeAuditLog(actor, {
-    action: "ROLE_CHANGE",
+    action: updates.role ? "ROLE_CHANGE" : "UPDATE",
+    entityType: "User",
+    entityId: targetUid,
+    entityName: updates.fullName || targetName,
+    details: `Updated team account (${Object.keys(updates).join(", ")})`,
+  });
+}
+
+export async function deleteTeamUser(
+  targetUid: string,
+  targetName: string,
+  actor: ActorMeta
+): Promise<void> {
+  await deleteDoc(doc(db, "users", targetUid));
+  await writeAuditLog(actor, {
+    action: "DELETE",
     entityType: "User",
     entityId: targetUid,
     entityName: targetName,
-    details: `Updated team permissions (${JSON.stringify(updates)})`,
+    details: `Removed team member profile (${targetName})`,
   });
 }
 

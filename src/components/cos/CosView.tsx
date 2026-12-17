@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Award,
   CreditCard,
   Edit3,
+  Eye,
   Filter,
   Plus,
   Receipt,
@@ -44,7 +46,13 @@ import {
   saveSettingsDoc,
   updateCosAllocation,
 } from "@/lib/firebase/firestore-service";
-import { formatCurrencyGbp, formatDate, getDaysUntilExpiry, getFriendlyErrorMessage } from "@/lib/utils";
+import {
+  formatCurrencyGbp,
+  formatDate,
+  formatDateTime,
+  getDaysUntilExpiry,
+  getFriendlyErrorMessage,
+} from "@/lib/utils";
 import type {
   CosAllocation,
   CosFeeTier,
@@ -71,6 +79,7 @@ export function CosView() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [quotaModalOpen, setQuotaModalOpen] = useState(false);
+  const [viewCos, setViewCos] = useState<CosAllocation | null>(null);
   const [paymentTarget, setPaymentTarget] = useState<CosAllocation | null>(null);
   const [editingCos, setEditingCos] = useState<CosAllocation | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CosAllocation | null>(null);
@@ -490,14 +499,14 @@ export function CosView() {
       </div>
 
       {/* Quota & Payment Summary Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">Defined CoS Quota</div>
-          <div className="mt-1.5 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-[#1a365d] tabular-nums">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs sm:p-4">
+          <div className="text-[11px] font-medium text-slate-500 sm:text-xs">Defined CoS Quota</div>
+          <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="text-xl font-bold text-[#1a365d] tabular-nums sm:text-2xl">
               {definedUsed} / {quotaSettings.definedQuotaTotal}
             </span>
-            <span className="text-xs text-slate-500">
+            <span className="text-[11px] text-slate-500 sm:text-xs">
               ({Math.max(0, quotaSettings.definedQuotaTotal - definedUsed)} left)
             </span>
           </div>
@@ -515,13 +524,13 @@ export function CosView() {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">Undefined CoS Quota</div>
-          <div className="mt-1.5 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-[#8a6d14] tabular-nums">
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs sm:p-4">
+          <div className="text-[11px] font-medium text-slate-500 sm:text-xs">Undefined CoS Quota</div>
+          <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="text-xl font-bold text-[#8a6d14] tabular-nums sm:text-2xl">
               {undefinedUsed} / {quotaSettings.undefinedQuotaTotal}
             </span>
-            <span className="text-xs text-slate-500">
+            <span className="text-[11px] text-slate-500 sm:text-xs">
               ({Math.max(0, quotaSettings.undefinedQuotaTotal - undefinedUsed)} left)
             </span>
           </div>
@@ -539,30 +548,30 @@ export function CosView() {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">Ready / Available CoS</div>
-          <div className="mt-1.5 text-2xl font-bold text-sky-700 tabular-nums">
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs sm:p-4">
+          <div className="text-[11px] font-medium text-slate-500 sm:text-xs">Ready / Available</div>
+          <div className="mt-1.5 text-xl font-bold text-sky-700 tabular-nums sm:text-2xl">
             {cosAllocations.filter((c) => c.status === "Available").length}
           </div>
           <p className="mt-1 text-[11px] text-slate-500">
-            Pre-approved and ready to link to workers
+            Ready to assign to workers
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">Active Allocation Year</div>
-          <div className="mt-1.5 text-2xl font-bold text-slate-900 tabular-nums">
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs sm:p-4">
+          <div className="text-[11px] font-medium text-slate-500 sm:text-xs">Allocation Year</div>
+          <div className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums sm:text-2xl">
             {quotaSettings.allocationYear}
           </div>
           <p className="mt-1 text-[11px] text-slate-500">
-            Licence expires {formatDate(quotaSettings.licenceExpiryDate)}
+            Expires {formatDate(quotaSettings.licenceExpiryDate)}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:col-span-2 lg:col-span-1">
-          <div className="text-xs font-medium text-slate-500">CoS Fee Payments</div>
+        <div className="col-span-2 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs sm:p-4 lg:col-span-1">
+          <div className="text-[11px] font-medium text-slate-500 sm:text-xs">CoS Fee Payments</div>
           <div className="mt-1.5 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-emerald-700 tabular-nums">
+            <span className="text-xl font-bold text-emerald-700 tabular-nums sm:text-2xl">
               {formatCurrencyGbp(paymentSummary.totalPaidGbp)}
             </span>
             <span className="text-xs font-medium text-slate-500">paid</span>
@@ -773,12 +782,21 @@ export function CosView() {
                         </td>
                         <td className="px-4 py-3.5 text-right">
                           <div className="flex justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setViewCos(c)}
+                              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#1a365d]"
+                              title={`View CoS ${c.cosNumber}`}
+                              aria-label={`View CoS ${c.cosNumber}`}
+                            >
+                              <Eye className="h-4 w-4" />
+                            </button>
                             {permissions.canManageCos && pay.paymentStatus === "Pending" ? (
                               <button
                                 type="button"
                                 onClick={() => setPaymentTarget(c)}
                                 className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
-                                title="Pay CoS Fee"
+                                title={`Pay CoS ${c.cosNumber}`}
                               >
                                 <CreditCard className="h-3 w-3" />
                                 Pay
@@ -788,7 +806,7 @@ export function CosView() {
                                 type="button"
                                 onClick={() => setPaymentTarget(c)}
                                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-[#1a365d] hover:bg-slate-50 whitespace-nowrap"
-                                title="View Fee Breakdown & Receipt"
+                                title={`Receipt for CoS ${c.cosNumber}`}
                               >
                                 <Receipt className="h-3 w-3 text-[#d4af37]" />
                                 Receipt
@@ -800,7 +818,7 @@ export function CosView() {
                                   type="button"
                                   onClick={() => openEditModal(c)}
                                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-[#1a365d] hover:bg-slate-100 whitespace-nowrap"
-                                  title="Assign to Worker"
+                                  title={`Assign CoS ${c.cosNumber}`}
                                 >
                                   <UserPlus className="h-3 w-3 text-[#d4af37]" />
                                   Assign
@@ -811,7 +829,8 @@ export function CosView() {
                                 type="button"
                                 onClick={() => openEditModal(c)}
                                 className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#1a365d]"
-                                title="Edit CoS"
+                                title={`Edit CoS ${c.cosNumber}`}
+                                aria-label={`Edit CoS ${c.cosNumber}`}
                               >
                                 <Edit3 className="h-4 w-4" />
                               </button>
@@ -821,7 +840,8 @@ export function CosView() {
                                 type="button"
                                 onClick={() => setDeleteTarget(c)}
                                 className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                                title="Delete CoS"
+                                title={`Delete CoS ${c.cosNumber}`}
+                                aria-label={`Delete CoS ${c.cosNumber}`}
                               >
                                 <Trash2 className="h-4 w-4" />
                               </button>
@@ -841,13 +861,18 @@ export function CosView() {
                 return (
                   <div key={c.id} className="p-4 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-sm font-bold text-[#1a365d]">
+                      <button
+                        type="button"
+                        onClick={() => setViewCos(c)}
+                        className="font-mono text-sm font-bold text-[#1a365d] hover:underline"
+                      >
                         {c.cosNumber}
-                      </span>
+                      </button>
                       <StatusBadge label={c.status} />
                     </div>
                     <div className="text-xs text-slate-700">
-                      {c.workerName || "Unassigned"} · {c.jobTitle} ({c.cosType})
+                      {c.workerName || "Unassigned"} · {c.jobTitle} ({c.cosType}) · Expires{" "}
+                      <span className="font-medium text-slate-900">{formatDate(c.expiryDate)}</span>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-xs">
                       <div className="flex items-center gap-2">
@@ -882,15 +907,34 @@ export function CosView() {
                         )}
                       </button>
                     </div>
-                    <div className="flex items-center justify-between text-xs text-slate-500">
-                      <span>Expires {formatDate(c.expiryDate)}</span>
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setViewCos(c)}
+                        className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1a365d] px-3 text-xs font-semibold text-white"
+                      >
+                        <Eye className="h-3.5 w-3.5 text-[#d4af37]" />
+                        View Details
+                      </button>
                       {permissions.canManageCos && (
                         <button
                           type="button"
                           onClick={() => openEditModal(c)}
-                          className="font-semibold text-[#1a365d]"
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700"
                         >
+                          <Edit3 className="h-3.5 w-3.5" />
                           Edit
+                        </button>
+                      )}
+                      {permissions.canManageUsers && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(c)}
+                          className="inline-flex h-8 items-center justify-center rounded-lg border border-rose-200 px-2.5 text-rose-600 hover:bg-rose-50"
+                          aria-label={`Delete CoS ${c.cosNumber}`}
+                          title={`Delete CoS ${c.cosNumber}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       )}
                     </div>
@@ -1294,6 +1338,185 @@ export function CosView() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* CoS Details Modal */}
+      <Modal
+        open={Boolean(viewCos)}
+        onClose={() => setViewCos(null)}
+        size="lg"
+        title={viewCos ? `CoS Details · ${viewCos.cosNumber}` : "CoS Details"}
+        subtitle={viewCos ? `${viewCos.cosType} Certificate of Sponsorship` : ""}
+      >
+        {viewCos && (() => {
+          const pay = resolveCosPayment(viewCos);
+          return (
+            <div className="space-y-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge label={viewCos.status} />
+                  <StatusBadge
+                    label={viewCos.cosType}
+                    tone={viewCos.cosType === "Defined" ? "navy" : "gold"}
+                    dot={false}
+                  />
+                  <StatusBadge
+                    label={`Payment: ${pay.paymentStatus}`}
+                    tone={
+                      pay.paymentStatus === "Paid"
+                        ? "emerald"
+                        : pay.paymentStatus === "Pending"
+                          ? "amber"
+                          : "slate"
+                    }
+                    dot={false}
+                  />
+                </div>
+                <span className="font-semibold text-[#1a365d] tabular-nums">
+                  Fee Total: {formatCurrencyGbp(pay.totalAmountGbp)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="rounded-xl border border-slate-200 p-3 space-y-1.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Assignment &amp; Employment
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Assigned Worker</span>
+                    {viewCos.workerId ? (
+                      <Link
+                        href={`/workers?focus=${viewCos.workerId}`}
+                        onClick={() => setViewCos(null)}
+                        className="font-semibold text-[#1a365d] hover:underline"
+                      >
+                        {viewCos.workerName || "View Worker"}
+                      </Link>
+                    ) : (
+                      <span className="font-medium text-slate-600">Unassigned</span>
+                    )}
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Job Title</span>
+                    <span className="font-semibold text-slate-800">{viewCos.jobTitle}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">SOC Code</span>
+                    <span className="font-mono font-semibold text-slate-800">{viewCos.socCode}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Salary</span>
+                    <span className="font-semibold text-slate-800 tabular-nums">
+                      {formatCurrencyGbp(viewCos.salaryGbp)}/yr
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Branch</span>
+                    <span className="font-medium text-slate-800">{viewCos.branch}</span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 p-3 space-y-1.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Dates &amp; Manual Fee Ledger
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Issue Date</span>
+                    <span className="font-medium text-slate-800">{formatDate(viewCos.issueDate)}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">CoS Expiry Date</span>
+                    <span className="font-semibold text-slate-900">{formatDate(viewCos.expiryDate)}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Work Dates</span>
+                    <span className="font-medium text-slate-800">
+                      {viewCos.workStartDate ? formatDate(viewCos.workStartDate) : "—"} to{" "}
+                      {viewCos.workEndDate ? formatDate(viewCos.workEndDate) : "—"}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Payment Method</span>
+                    <span className="font-medium text-slate-800">{pay.paymentMethod || "Pending"}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Payment Reference</span>
+                    <span className="font-mono font-semibold text-[#1a365d]">
+                      {pay.paymentReference || "—"}
+                    </span>
+                  </div>
+                  {viewCos.paidAt && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Recorded On</span>
+                      <span className="text-slate-700">{formatDateTime(viewCos.paidAt)}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {viewCos.notes && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Compliance Notes
+                  </div>
+                  <p className="mt-1 text-slate-700 whitespace-pre-wrap">{viewCos.notes}</p>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = viewCos;
+                      setViewCos(null);
+                      setPaymentTarget(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                  >
+                    <Receipt className="h-3.5 w-3.5" />
+                    {pay.paymentStatus === "Paid" ? "View Fee Receipt" : "Record Fee Payment"}
+                  </button>
+                  {permissions.canManageCos && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = viewCos;
+                        setViewCos(null);
+                        openEditModal(target);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#1a365d] hover:bg-slate-50"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      Edit CoS
+                    </button>
+                  )}
+                  {permissions.canManageUsers && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = viewCos;
+                        setViewCos(null);
+                        setDeleteTarget(target);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setViewCos(null)}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
 
       <CosPaymentModal
