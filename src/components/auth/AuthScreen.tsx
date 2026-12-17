@@ -183,6 +183,12 @@ export function AuthScreen() {
         setError("Too many failed attempts. Please wait a few minutes before trying again.");
       } else if (sig.includes("auth/operation-not-allowed")) {
         setError("Sign-in method is currently unavailable. Contact your administrator.");
+      } else if (sig.includes("auth/unauthorized-domain")) {
+        setError(
+          "This domain is not authorized for sign-in. Add the deployed domain to Authorized Domains in your authentication settings."
+        );
+      } else if (sig.includes("auth/network-request-failed")) {
+        setError("Network error while contacting the sign-in service. Please try again.");
       } else if (sig.includes("auth/not-configured")) {
         setError(
           "Sign-in service is not configured yet. Configure the required portal environment variables or contact your administrator."
@@ -494,6 +500,7 @@ export function AuthScreen() {
                   <div className="col-span-7 min-w-0">
                     <input
                       id="portal-user-id"
+                      name="username"
                       type="text"
                       required
                       autoComplete="username"
@@ -514,6 +521,7 @@ export function AuthScreen() {
                   <div className="col-span-7 min-w-0">
                     <input
                       id="portal-password"
+                      name="password"
                       type="password"
                       required
                       autoComplete="current-password"
