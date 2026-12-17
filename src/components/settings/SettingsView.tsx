@@ -255,16 +255,16 @@ export function SettingsView() {
 
   return (
     <div className="space-y-5">
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-        <h1 className="text-xl font-bold text-[#1a365d] sm:text-2xl">
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
+        <h1 className="text-xl font-bold tracking-tight text-[#1a365d] sm:text-2xl">
           System Settings, RBAC &amp; Audit Logs
         </h1>
-        <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">
+        <p className="mt-1 text-xs text-slate-500 sm:text-sm">
           Configure sponsor licence profile, role-based permissions, document
           storage, automated alerts, and review immutable audit logs.
         </p>
 
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-1.5 sm:inline-flex sm:flex-wrap sm:items-center">
           {(
             [
               { id: "organization", label: "Organization", icon: Building2 },
@@ -279,13 +279,13 @@ export function SettingsView() {
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id)}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition whitespace-nowrap tabular-nums ${
                   tab === t.id
-                    ? "bg-[#1a365d] text-white"
-                    : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    ? "bg-[#1a365d] text-white shadow-xs"
+                    : "text-slate-600 hover:bg-white hover:text-slate-900"
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
+                <Icon className="h-3.5 w-3.5 shrink-0" />
                 {t.label}
               </button>
             );

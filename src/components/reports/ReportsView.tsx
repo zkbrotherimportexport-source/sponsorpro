@@ -18,6 +18,7 @@ import { exportReportToExcel } from "@/lib/exports/excel";
 import { exportReportToPdf } from "@/lib/exports/pdf";
 import { writeAuditLog } from "@/lib/firebase/firestore-service";
 import { BRANCHES } from "@/lib/constants";
+import { resolveCosPayment, summarizeCosPayments } from "@/lib/cos-payment";
 import {
   formatCurrencyGbp,
   formatDate,
@@ -128,30 +129,36 @@ export function ReportsView() {
     }
 
     if (reportType === "cos") {
+      const paymentSummary = summarizeCosPayments(cosAllocations);
       const rows = cosAllocations
         .filter((c) => {
           if (branchFilter !== "All" && c.branch !== branchFilter) return false;
           if (q) {
-            const hay = `${c.cosNumber} ${c.workerName} ${c.jobTitle} ${c.cosType}`.toLowerCase();
+            const hay = `${c.cosNumber} ${c.workerName} ${c.jobTitle} ${c.cosType} ${c.paymentReference || ""}`.toLowerCase();
             if (!hay.includes(q)) return false;
           }
           return true;
         })
-        .map((c) => [
-          c.cosNumber,
-          c.cosType,
-          c.workerName || "Unassigned",
-          `${c.jobTitle} (${c.socCode})`,
-          c.branch,
-          formatCurrencyGbp(c.salaryGbp),
-          formatDate(c.issueDate),
-          formatDate(c.expiryDate),
-          c.status,
-        ]);
+        .map((c) => {
+          const pay = resolveCosPayment(c);
+          return [
+            c.cosNumber,
+            c.cosType,
+            c.workerName || "Unassigned",
+            `${c.jobTitle} (${c.socCode})`,
+            c.branch,
+            formatCurrencyGbp(c.salaryGbp),
+            formatCurrencyGbp(pay.totalAmountGbp),
+            pay.paymentStatus,
+            formatDate(c.issueDate),
+            formatDate(c.expiryDate),
+            c.status,
+          ];
+        });
 
       return {
-        title: "Certificate of Sponsorship (CoS) Allocation Report",
-        subtitle: `Allocation year ${quotaSettings.allocationYear} · Defined Cap ${quotaSettings.definedQuotaTotal} / Undefined Cap ${quotaSettings.undefinedQuotaTotal}`,
+        title: "Certificate of Sponsorship (CoS) Allocation & Payment Report",
+        subtitle: `Allocation year ${quotaSettings.allocationYear} · Defined Cap ${quotaSettings.definedQuotaTotal} / Undefined Cap ${quotaSettings.undefinedQuotaTotal} · Fees Paid ${formatCurrencyGbp(paymentSummary.totalPaidGbp)}`,
         columns: [
           "CoS #",
           "Type",
@@ -159,6 +166,8 @@ export function ReportsView() {
           "Job Role (SOC)",
           "Branch",
           "Salary",
+          "Fee Total",
+          "Payment",
           "Issued",
           "Expiry",
           "Status",
@@ -175,8 +184,8 @@ export function ReportsView() {
             value: `${cosAllocations.filter((c) => c.cosType === "Undefined" && ["Assigned", "Used"].includes(c.status)).length}/${quotaSettings.undefinedQuotaTotal}`,
           },
           {
-            label: "Available",
-            value: String(cosAllocations.filter((c) => c.status === "Available").length),
+            label: "Fees Paid (GBP)",
+            value: formatCurrencyGbp(paymentSummary.totalPaidGbp),
           },
         ],
       };
@@ -484,83 +493,87 @@ export function ReportsView() {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h1 className="text-xl font-bold text-[#1a365d] sm:text-2xl">
+          <h1 className="text-xl font-bold tracking-tight text-[#1a365d] sm:text-2xl">
             Compliance Reports &amp; Exports
           </h1>
-          <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">
+          <p className="mt-1 text-xs text-slate-500 sm:text-sm">
             Generate UKVI audit-ready reports with instant PDF and multi-sheet Excel
             (.xlsx) exports.
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2 no-print">
+        <div className="grid w-full grid-cols-2 gap-2.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-2 shrink-0 no-print">
           <button
             type="button"
             onClick={() => void handleExportPdf()}
             disabled={exporting !== null}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#1a365d] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#13294b] disabled:opacity-60"
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#1a365d] px-3.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#13294b] disabled:opacity-60 whitespace-nowrap"
           >
-            <FileText className="h-4 w-4 text-[#d4af37]" />
-            {exporting === "pdf" ? "Generating PDF..." : "Export PDF"}
+            <FileText className="h-4 w-4 shrink-0 text-[#d4af37]" />
+            {exporting === "pdf" ? "Generating..." : "Export PDF"}
           </button>
           <button
             type="button"
             onClick={() => void handleExportExcel()}
             disabled={exporting !== null}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
           >
-            <FileSpreadsheet className="h-4 w-4" />
-            {exporting === "excel" ? "Building Excel..." : "Export Excel"}
+            <FileSpreadsheet className="h-4 w-4 shrink-0" />
+            {exporting === "excel" ? "Building..." : "Export Excel"}
           </button>
           <button
             type="button"
             onClick={() => void handleExportCsv()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 whitespace-nowrap"
           >
-            <Download className="h-4 w-4 text-[#1a365d]" />
+            <Download className="h-4 w-4 shrink-0 text-[#1a365d]" />
             CSV
           </button>
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 whitespace-nowrap"
           >
-            <Printer className="h-4 w-4" />
+            <Printer className="h-4 w-4 shrink-0" />
             Print
           </button>
         </div>
       </div>
 
       {/* Report Tabs */}
-      <div className="flex flex-wrap gap-2 no-print">
-        {(
-          [
-            ["workers", "Workers & Visa Expiry"],
-            ["cos", "CoS Quota & Allocations"],
-            ["applications", "Applications Pipeline"],
-            ["documents", "Document Vault"],
-            ["audit", "Security Audit Logs"],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => {
-              setReportType(id);
-              setPage(1);
-              setSortField("col0");
-            }}
-            className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-              reportType === id
-                ? "bg-[#1a365d] text-white shadow-xs"
-                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
+      <div className="rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xs no-print">
+        <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
+          {(
+            [
+              ["workers", "Workers & Visa Expiry", false],
+              ["cos", "CoS Quota & Allocations", false],
+              ["applications", "Applications Pipeline", false],
+              ["documents", "Document Vault", false],
+              ["audit", "Security Audit Logs", true],
+            ] as const
+          ).map(([id, label, spanMobile]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setReportType(id);
+                setPage(1);
+                setSortField("col0");
+              }}
+              className={`inline-flex h-9 items-center justify-center rounded-xl px-2.5 text-xs font-semibold transition whitespace-nowrap sm:px-3.5 ${
+                spanMobile ? "col-span-2 sm:col-span-1" : ""
+              } ${
+                reportType === id
+                  ? "bg-[#1a365d] text-white shadow-xs"
+                  : "bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 sm:bg-transparent"
+              }`}
+            >
+              <span className="truncate">{label}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Summary Cards */}

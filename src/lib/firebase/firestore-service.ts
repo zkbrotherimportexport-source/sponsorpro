@@ -602,10 +602,18 @@ export async function createCosAllocation(
   });
 
   const now = new Date().toISOString();
+  const isPaid = normalized.paymentStatus === "Paid";
   const batch = writeBatch(db);
   const cosRef = doc(collection(db, "cosAllocations"));
   batch.set(cosRef, {
     ...normalized,
+    ...(isPaid
+      ? {
+          paidAt: normalized.paidAt || now,
+          paidBy: normalized.paidBy || actor.uid,
+          paidByName: normalized.paidByName || actor.name,
+        }
+      : {}),
     assignedBy: actor.name,
     createdBy: actor.uid,
     updatedBy: actor.uid,
@@ -627,12 +635,16 @@ export async function createCosAllocation(
   }
 
   await batch.commit();
+  const payNote =
+    isPaid && typeof normalized.paymentAmountGbp === "number"
+      ? ` · Paid £${normalized.paymentAmountGbp}${normalized.paymentReference ? ` (${normalized.paymentReference})` : ""}`
+      : "";
   await writeAuditLog(actor, {
     action: "CREATE",
     entityType: "CoS",
     entityId: cosRef.id,
     entityName: normalized.cosNumber,
-    details: `Created ${normalized.cosType} CoS ${normalized.cosNumber} (${normalized.status})${normalized.workerName ? ` for ${normalized.workerName}` : ""}`,
+    details: `Created ${normalized.cosType} CoS ${normalized.cosNumber} (${normalized.status})${normalized.workerName ? ` for ${normalized.workerName}` : ""}${payNote}`,
   });
   return cosRef.id;
 }
@@ -664,9 +676,18 @@ export async function updateCosAllocation(
   );
 
   const now = new Date().toISOString();
+  const markedPaidNow =
+    data.paymentStatus === "Paid" && current.paymentStatus !== "Paid";
   const batch = writeBatch(db);
   batch.update(doc(db, "cosAllocations", id), {
     ...data,
+    ...(markedPaidNow
+      ? {
+          paidAt: data.paidAt || now,
+          paidBy: data.paidBy || actor.uid,
+          paidByName: data.paidByName || actor.name,
+        }
+      : {}),
     cosNumber: nextCosNumber,
     updatedBy: actor.uid,
     updatedAt: now,
@@ -706,6 +727,104 @@ export async function updateCosAllocation(
     entityName: nextCosNumber,
     details: `Updated CoS allocation (${nextStatus})`,
   });
+}
+
+export async function recordCosPayment(
+  id: string,
+  payment: {
+    paymentStatus: NonNullable<CosAllocation["paymentStatus"]>;
+    feeTier: NonNullable<CosAllocation["feeTier"]>;
+    sponsorSize: NonNullable<CosAllocation["sponsorSize"]>;
+    iscDurationYears: number;
+    iscExempt: boolean;
+    priorityService: boolean;
+    cosFeeGbp: number;
+    iscFeeGbp: number;
+    priorityFeeGbp: number;
+    paymentAmountGbp: number;
+    paymentMethod: CosAllocation["paymentMethod"];
+    paymentReference: string;
+    payerName: string;
+    cardLast4: string;
+    paymentNotes: string;
+  },
+  opts: { issueOnPayment?: boolean },
+  actor: ActorMeta
+): Promise<{ nextStatus: CosAllocation["status"]; paidAt: string }> {
+  const existingSnap = await getDoc(doc(db, "cosAllocations", id));
+  if (!existingSnap.exists()) {
+    throw new Error("CoS allocation record no longer exists.");
+  }
+  const current = existingSnap.data() as CosAllocation;
+
+  let nextStatus = current.status;
+  if (opts.issueOnPayment && payment.paymentStatus === "Paid") {
+    if (current.workerId && (current.status === "Draft" || current.status === "Available")) {
+      nextStatus = "Assigned";
+    } else if (!current.workerId && current.status === "Draft") {
+      nextStatus = "Available";
+    }
+  }
+
+  if (nextStatus !== current.status) {
+    await assertValidCosAndQuota(
+      {
+        cosNumber: current.cosNumber,
+        cosType: current.cosType,
+        status: nextStatus,
+        workerId: current.workerId,
+      },
+      id
+    );
+  }
+
+  const now = new Date().toISOString();
+  const resolvedPaidAt =
+    payment.paymentStatus === "Paid"
+      ? current.paidAt || now
+      : current.paidAt || "";
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, "cosAllocations", id), {
+    ...payment,
+    paymentReference: payment.paymentReference.trim().toUpperCase(),
+    status: nextStatus,
+    paidAt: resolvedPaidAt,
+    paidBy: payment.paymentStatus === "Paid" ? current.paidBy || actor.uid : "",
+    paidByName:
+      payment.paymentStatus === "Paid" ? current.paidByName || actor.name : "",
+    updatedBy: actor.uid,
+    updatedAt: now,
+  });
+
+  if (
+    current.workerId &&
+    nextStatus !== current.status &&
+    (nextStatus === "Assigned" || nextStatus === "Used")
+  ) {
+    const workerSnap = await getDoc(doc(db, "workers", current.workerId));
+    if (workerSnap.exists()) {
+      batch.update(workerSnap.ref, {
+        cosNumber: current.cosNumber,
+        cosId: id,
+        updatedBy: actor.uid,
+        updatedByName: actor.name,
+        updatedAt: now,
+      });
+    }
+  }
+
+  await batch.commit();
+
+  await writeAuditLog(actor, {
+    action: "UPDATE",
+    entityType: "CoS",
+    entityId: id,
+    entityName: current.cosNumber,
+    details: `CoS payment ${payment.paymentStatus}: £${payment.paymentAmountGbp} (${payment.paymentMethod || "N/A"}${payment.paymentReference ? ` · Ref ${payment.paymentReference.trim().toUpperCase()}` : ""})${nextStatus !== current.status ? ` · Status -> ${nextStatus}` : ""}`,
+  });
+
+  return { nextStatus, paidAt: resolvedPaidAt };
 }
 
 export async function deleteCosAllocation(

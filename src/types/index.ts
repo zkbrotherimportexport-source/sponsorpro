@@ -96,6 +96,21 @@ export type CosStatus =
   | "Expired"
   | "Withdrawn";
 
+export type CosPaymentStatus = "Pending" | "Paid" | "Waived" | "Refunded";
+
+export type CosPaymentMethod =
+  | "GOV.UK Pay (Card)"
+  | "Corporate Card"
+  | "BACS / Bank Transfer"
+  | "Sponsor Credit Account";
+
+export type CosSponsorSize = "Small / Charitable" | "Medium / Large";
+
+export type CosFeeTier =
+  | "Worker / GBM (£525)"
+  | "Temporary / Seasonal (£55)"
+  | "Custom";
+
 export interface CosAllocation {
   id: string;
   cosNumber: string;
@@ -115,6 +130,24 @@ export interface CosAllocation {
   createdBy?: string;
   updatedBy?: string;
   notes: string;
+  paymentStatus?: CosPaymentStatus;
+  feeTier?: CosFeeTier;
+  sponsorSize?: CosSponsorSize;
+  iscDurationYears?: number;
+  iscExempt?: boolean;
+  priorityService?: boolean;
+  cosFeeGbp?: number;
+  iscFeeGbp?: number;
+  priorityFeeGbp?: number;
+  paymentAmountGbp?: number;
+  paymentMethod?: CosPaymentMethod | "";
+  paymentReference?: string;
+  payerName?: string;
+  cardLast4?: string;
+  paymentNotes?: string;
+  paidAt?: string;
+  paidBy?: string;
+  paidByName?: string;
   createdAt: string;
   updatedAt: string;
 }

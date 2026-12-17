@@ -342,11 +342,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           />
           <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col bg-white shadow-2xl">
             <div className="flex h-16 items-center justify-between border-b border-slate-200 px-4">
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-3">
                 <img
                   src={PORTAL_BRAND.logoPath}
                   alt={PORTAL_BRAND.appName}
-                  className="h-9 w-9 rounded-lg border border-slate-200 object-contain p-0.5"
+                  className="h-9 w-auto shrink-0 object-contain"
                 />
                 <div>
                   <div className="text-sm font-bold text-[#1a365d]">
@@ -387,34 +387,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Main Content Area */}
       <div className={cn("flex min-h-screen flex-col transition-all duration-200", mainOffsetClass)}>
         {/* Top Bar */}
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6">
-          <div className="flex flex-1 items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
-              aria-label="Open menu"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-3.5 backdrop-blur sm:px-6">
+          <div className="flex flex-1 items-center gap-2.5 sm:gap-3 min-w-0">
             <Link
               href="/"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white p-0.5 shadow-xs lg:hidden"
+              className="flex shrink-0 items-center py-1 pr-1 lg:hidden"
               aria-label="UK Visas & Immigration Dashboard"
             >
               <img
                 src={PORTAL_BRAND.logoPath}
                 alt={PORTAL_BRAND.appName}
-                className="h-full w-full object-contain"
+                className="h-10 w-auto object-contain"
               />
             </Link>
 
-            <div className="hidden items-center gap-1.5 text-xs font-semibold text-slate-500 xl:flex shrink-0">
+            <div className="hidden items-center gap-2 text-xs font-semibold text-slate-500 xl:flex shrink-0">
               <img
                 src={PORTAL_BRAND.logoPath}
                 alt=""
-                className="h-4 w-4 object-contain"
+                className="h-6 w-auto object-contain"
               />
               <span>UK Visas &amp; Immigration</span>
               <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
@@ -434,7 +425,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   setGlobalSearch(e.target.value);
                   setSearchFocused(true);
                 }}
-                placeholder="Search workers, CoS, applications... (Ctrl+K)"
+                placeholder="Search workers, CoS, apps..."
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-8 pl-9 text-xs text-slate-800 placeholder:text-slate-400 transition focus:border-[#1a365d] focus:bg-white focus:outline-none sm:text-sm"
               />
               {globalSearch && (
@@ -735,9 +726,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
 
-      {/* Mobile Bottom Quick Nav (includes Alerts badge!) */}
+      {/* Mobile Bottom Quick Nav (Menu placed last on right) */}
       <nav
-        className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-slate-200 bg-white/95 py-1.5 backdrop-blur lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 items-stretch border-t border-slate-200 bg-white/95 px-1 py-1 backdrop-blur lg:hidden"
         aria-label="Mobile quick navigation"
       >
         {NAV_ITEMS.filter((item) => MOBILE_BAR_HREFS.includes(item.href)).map((item) => {
@@ -751,18 +742,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               key={item.href}
               href={item.href}
               className={cn(
-                "relative flex flex-col items-center gap-0.5 rounded-lg px-2 py-1 text-[10px] font-medium",
-                active ? "text-[#1a365d] font-semibold" : "text-slate-500"
+                "relative flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-medium transition-colors",
+                active
+                  ? "bg-slate-100/80 text-[#1a365d] font-semibold"
+                  : "text-slate-500 hover:text-slate-800"
               )}
             >
-              <Icon className={cn("h-4.5 w-4.5", active && "text-[#d4af37]")} />
-              <span className="truncate max-w-[56px]">{item.shortLabel}</span>
+              <Icon className={cn("h-4.5 w-4.5 shrink-0", active && "text-[#d4af37]")} />
+              <span className="truncate max-w-[54px] leading-tight">{item.shortLabel}</span>
               {item.href === "/alerts" && totalBadge > 0 && (
-                <span className="absolute top-0.5 right-1 h-2 w-2 rounded-full bg-rose-600" />
+                <span className="absolute top-1.5 right-3 h-2 w-2 rounded-full bg-rose-600" />
               )}
             </Link>
           );
         })}
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          aria-expanded={mobileMenuOpen}
+          aria-label="Open navigation menu"
+          className={cn(
+            "relative flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-medium transition-colors",
+            mobileMenuOpen
+              ? "bg-slate-100/80 text-[#1a365d] font-semibold"
+              : "text-slate-500 hover:text-slate-800"
+          )}
+        >
+          <Menu className="h-4.5 w-4.5 shrink-0" />
+          <span className="truncate max-w-[54px] leading-tight">Menu</span>
+        </button>
       </nav>
     </div>
   );

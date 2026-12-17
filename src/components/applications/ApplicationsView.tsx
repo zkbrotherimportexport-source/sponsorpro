@@ -459,40 +459,40 @@ export function ApplicationsView() {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h1 className="text-xl font-bold text-[#1a365d] sm:text-2xl">
+          <h1 className="text-xl font-bold tracking-tight text-[#1a365d] sm:text-2xl">
             Applications &amp; Approval Workflows
           </h1>
-          <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">
+          <p className="mt-1 text-xs text-slate-500 sm:text-sm">
             Track visa applications from Draft and Document Verification through Manager
             Approval and UKVI submission.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs font-semibold">
+        <div className="grid w-full grid-cols-1 gap-2.5 sm:flex sm:w-auto sm:items-center sm:gap-2.5 shrink-0">
+          <div className="grid h-10 grid-cols-2 rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs font-semibold sm:inline-flex">
             <button
               type="button"
               onClick={() => setViewMode("table")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 transition whitespace-nowrap ${
                 viewMode === "table"
                   ? "bg-white text-[#1a365d] shadow-xs"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              <Table2 className="h-3.5 w-3.5" />
+              <Table2 className="h-3.5 w-3.5 shrink-0" />
               Table
             </button>
             <button
               type="button"
               onClick={() => setViewMode("board")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 transition whitespace-nowrap ${
                 viewMode === "board"
                   ? "bg-white text-[#1a365d] shadow-xs"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              <Columns3 className="h-3.5 w-3.5" />
+              <Columns3 className="h-3.5 w-3.5 shrink-0" />
               Pipeline
             </button>
           </div>
@@ -500,9 +500,9 @@ export function ApplicationsView() {
             <button
               type="button"
               onClick={() => openCreateModal()}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1a365d] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#13294b]"
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#1a365d] px-4 text-xs font-semibold text-white shadow-xs transition hover:bg-[#13294b] whitespace-nowrap"
             >
-              <Plus className="h-4 w-4 text-[#d4af37]" />
+              <Plus className="h-4 w-4 shrink-0 text-[#d4af37]" />
               New Application
             </button>
           )}

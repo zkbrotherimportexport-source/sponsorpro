@@ -65,6 +65,7 @@ export function inferTone(status: string): BadgeTone {
     s.includes("used") ||
     s.includes("verified") ||
     s.includes("sent") ||
+    s.includes("paid") ||
     s.includes("safe")
   ) {
     return "emerald";
@@ -93,6 +94,7 @@ export function inferTone(status: string): BadgeTone {
     s.includes("assigned") ||
     s.includes("submitted") ||
     s.includes("available") ||
+    s.includes("waived") ||
     s.includes("90d") ||
     s.includes("acknowledged")
   ) {

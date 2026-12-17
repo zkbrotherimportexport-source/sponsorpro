@@ -314,24 +314,24 @@ export function WorkersView() {
   return (
     <div className="space-y-5">
       {/* Page Header */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h1 className="text-xl font-bold text-[#1a365d] sm:text-2xl">
+          <h1 className="text-xl font-bold tracking-tight text-[#1a365d] sm:text-2xl">
             Sponsored Workers Directory
           </h1>
-          <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">
+          <p className="mt-1 text-xs text-slate-500 sm:text-sm">
             Manage worker profiles, visa validity, Right-to-Work checks, and
             compliance document vaults.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid w-full grid-cols-2 gap-2.5 sm:flex sm:w-auto sm:items-center sm:gap-2.5 shrink-0">
           <button
             type="button"
             onClick={handleExportCsv}
             disabled={filtered.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
           >
-            <Download className="h-3.5 w-3.5 text-[#1a365d]" />
+            <Download className="h-3.5 w-3.5 shrink-0 text-[#1a365d]" />
             Export CSV
           </button>
           {permissions.canCreateEditWorkers && (
@@ -341,80 +341,91 @@ export function WorkersView() {
                 setEditingWorker(null);
                 setFormOpen(true);
               }}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1a365d] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#13294b] sm:text-sm"
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#1a365d] px-3.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#13294b] whitespace-nowrap sm:px-4 sm:text-sm"
             >
-              <Plus className="h-4 w-4 text-[#d4af37]" />
-              Add Sponsored Worker
+              <Plus className="h-4 w-4 shrink-0 text-[#d4af37]" />
+              <span>
+                Add <span className="hidden sm:inline">Sponsored </span>Worker
+              </span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Quick Segment Filter Pills */}
-      <div className="flex flex-wrap items-center gap-2">
-        {[
-          {
-            label: `All (${counts.total})`,
-            active: !hasActiveFilters,
-            onClick: resetFilters,
-          },
-          {
-            label: `Active (${counts.active})`,
-            active: statusFilter === "Active" && expiryFilter === "All",
-            onClick: () => {
-              resetFilters();
-              setStatusFilter("Active");
+      {/* Quick Segment Filter Bar */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xs">
+        <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
+          {[
+            {
+              label: `All (${counts.total})`,
+              active: !hasActiveFilters,
+              onClick: resetFilters,
+              spanMobile: true,
             },
-          },
-          {
-            label: `Expiring ≤30d (${counts.expiring30})`,
-            active: expiryFilter === "30d",
-            onClick: () => {
-              resetFilters();
-              setExpiryFilter("30d");
+            {
+              label: `Active (${counts.active})`,
+              active: statusFilter === "Active" && expiryFilter === "All",
+              onClick: () => {
+                resetFilters();
+                setStatusFilter("Active");
+              },
+              spanMobile: false,
             },
-          },
-          {
-            label: `Expired (${counts.expired})`,
-            active: expiryFilter === "expired",
-            onClick: () => {
-              resetFilters();
-              setExpiryFilter("expired");
+            {
+              label: `Expiring ≤30d (${counts.expiring30})`,
+              active: expiryFilter === "30d",
+              onClick: () => {
+                resetFilters();
+                setExpiryFilter("30d");
+              },
+              spanMobile: false,
             },
-          },
-          {
-            label: `RTW Pending (${counts.rtwPending})`,
-            active: rtwFilter === "Pending",
-            onClick: () => {
-              resetFilters();
-              setRtwFilter("Pending");
+            {
+              label: `Expired (${counts.expired})`,
+              active: expiryFilter === "expired",
+              onClick: () => {
+                resetFilters();
+                setExpiryFilter("expired");
+              },
+              spanMobile: false,
             },
-          },
-        ].map((chip) => (
-          <button
-            key={chip.label}
-            type="button"
-            onClick={chip.onClick}
-            className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-              chip.active
-                ? "bg-[#1a365d] text-white shadow-xs"
-                : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-            }`}
-          >
-            {chip.label}
-          </button>
-        ))}
+            {
+              label: `RTW Pending (${counts.rtwPending})`,
+              active: rtwFilter === "Pending",
+              onClick: () => {
+                resetFilters();
+                setRtwFilter("Pending");
+              },
+              spanMobile: false,
+            },
+          ].map((chip) => (
+            <button
+              key={chip.label}
+              type="button"
+              onClick={chip.onClick}
+              className={`inline-flex h-9 items-center justify-center rounded-xl px-3 text-xs font-semibold transition whitespace-nowrap tabular-nums ${
+                chip.spanMobile ? "col-span-2 sm:col-span-1" : ""
+              } ${
+                chip.active
+                  ? "bg-[#1a365d] text-white shadow-xs"
+                  : "bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 sm:bg-transparent"
+              }`}
+            >
+              {chip.label}
+            </button>
+          ))}
 
-        {hasActiveFilters && (
-          <button
-            type="button"
-            onClick={resetFilters}
-            className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-          >
-            <RotateCcw className="h-3 w-3" />
-            Reset Filters
-          </button>
-        )}
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="col-span-2 inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100 whitespace-nowrap sm:col-span-1 sm:ml-auto"
+            >
+              <RotateCcw className="h-3 w-3 shrink-0" />
+              Reset Filters
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Filters Toolbar */}

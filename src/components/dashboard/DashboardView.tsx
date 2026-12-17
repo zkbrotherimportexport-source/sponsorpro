@@ -319,48 +319,44 @@ export function DashboardView() {
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-bold tracking-tight text-[#1a365d] sm:text-2xl">
-              Sponsor Compliance Overview
-            </h1>
-            <StatusBadge
-              label={`Licence ${orgSettings.sponsorLicenceNumber}`}
-              tone="gold"
-              dot={false}
-            />
-          </div>
+          <h1 className="text-xl font-bold tracking-tight text-[#1a365d] sm:text-2xl">
+            Sponsor Compliance Overview
+          </h1>
           <p className="mt-1 text-xs text-slate-500 sm:text-sm">
-            {orgSettings.legalEntity} · Real-time visa expiry tracking, CoS quotas,
+            <span className="font-semibold text-[#8a6d14]">
+              Licence {orgSettings.sponsorLicenceNumber}
+            </span>{" "}
+            · {orgSettings.legalEntity} · Real-time visa expiry tracking, CoS quotas,
             UKVI applications, and automated alerts.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="grid w-full grid-cols-2 gap-2.5 sm:flex sm:w-auto sm:items-center sm:gap-2.5 shrink-0">
           {workers.length === 0 && permissions.canSeedDemo && (
             <button
               type="button"
               onClick={() => void handleSeed()}
               disabled={seeding}
-              className="inline-flex items-center gap-2 rounded-xl border border-[#d4af37] bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-60"
+              className="col-span-2 inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-[#d4af37] bg-amber-50 px-3.5 text-xs font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-60 whitespace-nowrap sm:col-span-1"
             >
-              <Sparkles className="h-4 w-4 text-[#b78916]" />
+              <Sparkles className="h-4 w-4 shrink-0 text-[#b78916]" />
               {seeding ? "Loading Sample Data..." : "Load Sample Data"}
             </button>
           )}
           <Link
             href="/workers"
-            className="inline-flex items-center gap-2 rounded-xl bg-[#1a365d] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#13294b] whitespace-nowrap"
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#1a365d] px-3.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#13294b] whitespace-nowrap sm:px-4"
           >
-            <Users className="h-4 w-4 text-[#d4af37]" />
+            <Users className="h-4 w-4 shrink-0 text-[#d4af37]" />
             Manage Workers
           </Link>
           <Link
             href="/alerts"
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 whitespace-nowrap"
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 whitespace-nowrap sm:px-4"
           >
-            <BellRing className="h-4 w-4 text-[#1a365d]" />
+            <BellRing className="h-4 w-4 shrink-0 text-[#1a365d]" />
             Expiry Engine
           </Link>
         </div>
