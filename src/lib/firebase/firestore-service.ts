@@ -52,9 +52,13 @@ import {
 } from "@/lib/constants";
 import {
   computeOutstandingBalance,
+  DEFAULT_COS_FEE_GBP,
   DEFAULT_COS_PAYMENT_CONFIG,
   generateReceiptNumber,
+  isLegacySeed600FeeConfig,
   normalizeCosPaymentConfig,
+  normalizeLegacyCosPaymentRecord,
+  normalizeLegacyCosTxRecord,
   validatePaymentVerificationGate,
 } from "@/lib/cos-payment";
 import {
@@ -802,6 +806,7 @@ export async function createCosAllocation(
   const cosRef = doc(collection(db, "cosAllocations"));
   batch.set(cosRef, {
     ...normalized,
+    default1035PaidMigrated: true,
     ...(isPaid
       ? {
           paidAt: normalized.paidAt || now,
@@ -876,6 +881,7 @@ export async function updateCosAllocation(
   const batch = writeBatch(db);
   batch.update(doc(db, "cosAllocations", id), {
     ...data,
+    default1035PaidMigrated: true,
     ...(markedPaidNow
       ? {
           paidAt: data.paidAt || now,
@@ -1038,13 +1044,14 @@ export async function recordCosPayment(
     paidBy: payment.paymentStatus === "Paid" ? current.paidBy || actor.uid : "",
     paidByName:
       payment.paymentStatus === "Paid" ? current.paidByName || actor.name : "",
+    verifiedBy: actor.uid,
     ...(payment.paymentStatus === "Paid" || payment.paymentStatus === "Failed"
       ? {
-          verifiedBy: actor.uid,
           verifiedByName: actor.name,
           verifiedAt: now,
         }
       : {}),
+    default1035PaidMigrated: true,
     updatedBy: actor.uid,
     updatedAt: now,
   });
@@ -1181,6 +1188,7 @@ export async function submitCosPaymentSubmission(
       receiptNumber,
       rejectionReason: "",
       ...(transactionId ? { latestTransactionId: transactionId } : {}),
+      default1035PaidMigrated: true,
       updatedBy: actor.uid,
       updatedAt: now,
     }).catch(() => {});
@@ -1318,6 +1326,7 @@ export async function verifyCosPaymentTransaction(
       verifiedBy: actor.uid,
       verifiedByName: actor.name,
       verifiedAt: now,
+      default1035PaidMigrated: true,
       updatedAt: now,
       ...(methodId ? { paymentMethodId: methodId } : {}),
       ...(methodName ? { paymentMethodName: methodName } : {}),
@@ -1357,6 +1366,7 @@ export async function verifyCosPaymentTransaction(
       verifiedBy: actor.uid,
       verifiedByName: actor.name,
       verifiedAt: now,
+      default1035PaidMigrated: true,
       updatedAt: now,
     };
     await addDoc(collection(db, "cosTransactions"), newTx).catch(() => {});
@@ -1422,6 +1432,7 @@ export async function verifyCosPaymentTransaction(
             : currentCos.paidAt || "",
       paidBy: params.decision === "Paid" ? actor.uid : "",
       paidByName: params.decision === "Paid" ? actor.name : "",
+      default1035PaidMigrated: true,
       updatedBy: actor.uid,
       updatedAt: now,
     });
@@ -2189,6 +2200,20 @@ export async function ensureCoreExpansionRecords(
         workEndDate: rec.visaExpiry,
         assignedBy: actor.name,
         notes: rec.notes,
+        paymentStatus: "Paid",
+        paymentAmountGbp: DEFAULT_COS_FEE_GBP,
+        amountPaidGbp: DEFAULT_COS_FEE_GBP,
+        outstandingBalanceGbp: 0,
+        cosFeeGbp: DEFAULT_COS_FEE_GBP,
+        iscFeeGbp: 0,
+        priorityFeeGbp: 0,
+        paymentMethodId: "pm-bank-transfer",
+        paymentMethod: "Bank Transfer",
+        proofStatus: "Verified",
+        paidAt: now,
+        paidBy: actor.uid,
+        paidByName: actor.name,
+        default1035PaidMigrated: true,
         createdAt: now,
         updatedAt: now,
       });
@@ -2465,11 +2490,33 @@ export async function syncAndMigrateComplianceWorkspace(
       }
       const needsCosSalary1035 =
         !c.salaryStandardized1035 && Number(c.salaryGbp) !== STANDARD_WORKER_SALARY_GBP;
-      if (needsCosSalary1035) {
+      const needsDefaultPaid1035 = !c.default1035PaidMigrated;
+      if (needsCosSalary1035 || needsDefaultPaid1035) {
+        const normalizedPay = needsDefaultPaid1035
+          ? normalizeLegacyCosPaymentRecord(c)
+          : c;
         ops.push(
           updateDoc(doc(db, "cosAllocations", d.id), {
-            salaryGbp: STANDARD_WORKER_SALARY_GBP,
-            salaryStandardized1035: true,
+            ...(needsCosSalary1035
+              ? {
+                  salaryGbp: STANDARD_WORKER_SALARY_GBP,
+                  salaryStandardized1035: true,
+                }
+              : {}),
+            ...(needsDefaultPaid1035
+              ? {
+                  paymentStatus: normalizedPay.paymentStatus,
+                  proofStatus: normalizedPay.proofStatus,
+                  paymentAmountGbp: normalizedPay.paymentAmountGbp,
+                  amountPaidGbp: normalizedPay.amountPaidGbp,
+                  outstandingBalanceGbp: normalizedPay.outstandingBalanceGbp,
+                  cosFeeGbp: normalizedPay.cosFeeGbp,
+                  iscFeeGbp: normalizedPay.iscFeeGbp,
+                  priorityFeeGbp: normalizedPay.priorityFeeGbp,
+                  feeLineItems: normalizedPay.feeLineItems,
+                  default1035PaidMigrated: true,
+                }
+              : {}),
             updatedBy: actor.uid,
             updatedAt: now,
           })
@@ -2589,6 +2636,43 @@ export async function syncAndMigrateComplianceWorkspace(
         );
       }
     }
+
+    const payCfgSnap = await getDoc(doc(db, "settings", "paymentConfig"));
+    if (payCfgSnap.exists()) {
+      const payRaw = payCfgSnap.data() as CosPaymentConfigSettings;
+      if (!payRaw.default1035Migrated && isLegacySeed600FeeConfig(payRaw.feeItems)) {
+        ops.push(
+          setDoc(
+            doc(db, "settings", "paymentConfig"),
+            { ...normalizeCosPaymentConfig(payRaw), updatedAt: now },
+            { merge: true }
+          )
+        );
+      }
+    } else {
+      ops.push(setDoc(doc(db, "settings", "paymentConfig"), DEFAULT_COS_PAYMENT_CONFIG));
+    }
+
+    const txSnap = await getDocs(collection(db, "cosTransactions"));
+    txSnap.docs.forEach((d) => {
+      const tx = d.data() as CosPaymentTransaction;
+      if (!tx.default1035PaidMigrated) {
+        const cleanTx = normalizeLegacyCosTxRecord(tx);
+        ops.push(
+          updateDoc(doc(db, "cosTransactions", d.id), {
+            paymentStatus: cleanTx.paymentStatus,
+            proofStatus: cleanTx.proofStatus,
+            verificationConfirmed: cleanTx.verificationConfirmed,
+            totalPayableGbp: cleanTx.totalPayableGbp,
+            amountPaidGbp: cleanTx.amountPaidGbp,
+            outstandingBalanceGbp: cleanTx.outstandingBalanceGbp,
+            feeLineItems: cleanTx.feeLineItems,
+            default1035PaidMigrated: true,
+            updatedAt: now,
+          }).catch(() => {})
+        );
+      }
+    });
   }
 
   if (ops.length > 0) {

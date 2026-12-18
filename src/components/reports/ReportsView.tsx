@@ -239,9 +239,13 @@ export function ReportsView() {
           workerId: c.workerId,
           workerName: c.workerName,
           receiptNumber: pay.receiptNumber || `RCPT-${c.cosNumber}`,
-          paymentReference: pay.paymentReference || "PENDING-REF",
+          paymentReference:
+            pay.paymentReference ||
+            (pay.paymentStatus === "Pending"
+              ? "PENDING-REF"
+              : `REF-${c.cosNumber}`),
           paymentMethodId: pay.paymentMethodId || "",
-          paymentMethodName: pay.paymentMethod || "Configured Method",
+          paymentMethodName: pay.paymentMethod || "Bank Transfer",
           paymentStatus: pay.paymentStatus,
           proofStatus: pay.proofStatus,
           proofUrl: pay.proofUrl,

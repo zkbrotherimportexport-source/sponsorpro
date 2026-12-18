@@ -63,7 +63,7 @@ export const cosSchema = z
     paymentStatus: z
       .enum(["Pending", "Paid", "Failed", "Refunded"])
       .optional()
-      .default("Pending"),
+      .default("Paid"),
     feeTier: z
       .enum([
         "Worker / GBM (£525)",
@@ -118,7 +118,7 @@ export const cosSchema = z
     proofStatus: z
       .enum(["Not Submitted", "Pending Review", "Verified", "Rejected"])
       .optional()
-      .default("Not Submitted"),
+      .default("Verified"),
   })
   .superRefine((val, ctx) => {
     if (val.paymentStatus === "Paid") {

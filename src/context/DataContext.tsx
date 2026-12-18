@@ -23,6 +23,8 @@ import {
 import {
   DEFAULT_COS_PAYMENT_CONFIG,
   normalizeCosPaymentConfig,
+  normalizeLegacyCosPaymentRecord,
+  normalizeLegacyCosTxRecord,
 } from "@/lib/cos-payment";
 import type {
   AlertRecord,
@@ -176,11 +178,12 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         (rows) => {
           const normalized = rows
             .filter((c) => (c.cosNumber || "").trim().toUpperCase() !== "ASF")
-            .map((c) =>
-              !c.salaryStandardized1035
+            .map((c) => {
+              const withSalary = !c.salaryStandardized1035
                 ? { ...c, salaryGbp: STANDARD_WORKER_SALARY_GBP }
-                : c
-            );
+                : c;
+              return normalizeLegacyCosPaymentRecord(withSalary);
+            });
           setCosAllocations(normalized.filter((c) => !c.archived));
           setArchivedCosAllocations(normalized.filter((c) => Boolean(c.archived)));
         },
@@ -189,7 +192,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       subscribeCollection<CosPaymentTransaction>(
         "cosTransactions",
         "submittedAt",
-        setCosTransactions,
+        (rows) => setCosTransactions(rows.map((tx) => normalizeLegacyCosTxRecord(tx))),
         () => {
           // Non-fatal if collection rules haven't been updated on remote project yet
         }

@@ -49,15 +49,17 @@ export const COS_FEE_TIERS: CosFeeTier[] = [
   "Custom",
 ];
 
+export const DEFAULT_COS_FEE_GBP = 1035;
+
 export const DEFAULT_CONFIGURABLE_FEE_ITEMS: ConfigurableFeeItem[] = [
   {
     id: "fee-cos-base",
     code: "COS-BASE",
-    name: "CoS Application & Assignment Fee",
+    name: "Standard CoS Fee",
     description:
-      "Admin-configurable base Certificate of Sponsorship processing fee.",
+      "Default Certificate of Sponsorship fee (admin-configurable).",
     category: "Base CoS Fee",
-    amountGbp: 250,
+    amountGbp: DEFAULT_COS_FEE_GBP,
     appliesToCosType: "All",
     perYear: false,
     optional: false,
@@ -69,13 +71,13 @@ export const DEFAULT_CONFIGURABLE_FEE_ITEMS: ConfigurableFeeItem[] = [
     code: "SPONSOR-LEVY",
     name: "Annual Sponsorship Compliance Levy",
     description:
-      "Charged per sponsorship year based on the configured annual levy rate.",
+      "Optional per-year compliance levy (disabled by default; enable in settings if required).",
     category: "Per-Year Surcharge",
     amountGbp: 350,
     appliesToCosType: "All",
     perYear: true,
     optional: false,
-    active: true,
+    active: false,
     sortOrder: 2,
   },
   {
@@ -136,9 +138,10 @@ export const DEFAULT_COS_PAYMENT_CONFIG: CosPaymentConfigSettings = {
   currency: "GBP",
   requireAdminVerificationForPaid: true,
   receiptIssuerNote:
-    "CoS payment status is managed manually via the Paid / Unpaid (Pending) status selector and recorded in the audit ledger.",
+    "CoS payment status defaults to £1,035 Paid and can be adjusted manually in the audit ledger.",
   feeItems: DEFAULT_CONFIGURABLE_FEE_ITEMS,
   paymentMethods: DEFAULT_CONFIGURABLE_PAYMENT_METHODS,
+  default1035Migrated: true,
   updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
@@ -146,15 +149,15 @@ export function formatPaymentStatusLabel(
   status?: CosPaymentStatus | string | null
 ): string {
   switch (status) {
-    case "Paid":
-      return "Paid";
+    case "Pending":
+      return "Unpaid (Pending)";
     case "Failed":
       return "Failed";
     case "Refunded":
       return "Refunded";
-    case "Pending":
+    case "Paid":
     default:
-      return "Unpaid (Pending)";
+      return "Paid";
   }
 }
 
@@ -175,25 +178,50 @@ export interface DynamicCosFeeResult {
   optionalTotalGbp: number;
 }
 
+export function isLegacySeed600FeeConfig(
+  feeItems?: ConfigurableFeeItem[] | null
+): boolean {
+  if (!Array.isArray(feeItems) || feeItems.length === 0) return true;
+  const base = feeItems.find((f) => f.id === "fee-cos-base");
+  const levy = feeItems.find((f) => f.id === "fee-annual-levy");
+  return Boolean(
+    base &&
+      Number(base.amountGbp) === 250 &&
+      base.active !== false &&
+      levy &&
+      Number(levy.amountGbp) === 350 &&
+      levy.active !== false
+  );
+}
+
 export function normalizeCosPaymentConfig(
   raw?: Partial<CosPaymentConfigSettings> | null
 ): CosPaymentConfigSettings {
+  const shouldUpgradeSeed600 =
+    !raw?.default1035Migrated && isLegacySeed600FeeConfig(raw?.feeItems);
+
   const feeItems = Array.isArray(raw?.feeItems)
-    ? raw.feeItems.map((item, idx) => ({
-        id: String(item.id || `fee-${idx + 1}`),
-        code: String(item.code || `FEE-${idx + 1}`).toUpperCase(),
-        name: String(item.name || "CoS Fee"),
-        description: String(item.description || ""),
-        category: item.category || "Base CoS Fee",
-        amountGbp: Math.max(0, Number(item.amountGbp) || 0),
-        appliesToCosType: item.appliesToCosType || "All",
-        perYear: Boolean(item.perYear),
-        optional: Boolean(item.optional),
-        active: item.active !== false,
-        sortOrder: Number.isFinite(Number(item.sortOrder))
-          ? Number(item.sortOrder)
-          : idx + 1,
-      }))
+    ? raw.feeItems.map((item, idx) => {
+        const upgradeBase = shouldUpgradeSeed600 && item.id === "fee-cos-base";
+        const upgradeLevy = shouldUpgradeSeed600 && item.id === "fee-annual-levy";
+        return {
+          id: String(item.id || `fee-${idx + 1}`),
+          code: String(item.code || `FEE-${idx + 1}`).toUpperCase(),
+          name: upgradeBase ? "Standard CoS Fee" : String(item.name || "CoS Fee"),
+          description: String(item.description || ""),
+          category: item.category || "Base CoS Fee",
+          amountGbp: upgradeBase
+            ? DEFAULT_COS_FEE_GBP
+            : Math.max(0, Number(item.amountGbp) || 0),
+          appliesToCosType: item.appliesToCosType || "All",
+          perYear: upgradeBase ? false : Boolean(item.perYear),
+          optional: Boolean(item.optional),
+          active: upgradeLevy ? false : item.active !== false,
+          sortOrder: Number.isFinite(Number(item.sortOrder))
+            ? Number(item.sortOrder)
+            : idx + 1,
+        };
+      })
     : DEFAULT_CONFIGURABLE_FEE_ITEMS;
 
   const paymentMethods = Array.isArray(raw?.paymentMethods)
@@ -219,6 +247,7 @@ export function normalizeCosPaymentConfig(
         : DEFAULT_COS_PAYMENT_CONFIG.receiptIssuerNote,
     feeItems: [...feeItems].sort((a, b) => a.sortOrder - b.sortOrder),
     paymentMethods,
+    default1035Migrated: true,
     updatedAt: raw?.updatedAt || DEFAULT_COS_PAYMENT_CONFIG.updatedAt,
   };
 }
@@ -269,19 +298,21 @@ export function calculateDynamicCosFees(
   const totalPayableGbp =
     Math.round((mandatoryTotalGbp + optionalTotalGbp) * 100) / 100;
 
+  const effectiveStatus: CosPaymentStatus = input.paymentStatus || "Paid";
+
   const amountPaidGbp =
-    input.paymentStatus === "Paid"
+    effectiveStatus === "Paid"
       ? typeof input.amountPaidGbp === "number" && Number.isFinite(input.amountPaidGbp)
         ? Math.max(0, Math.round(input.amountPaidGbp * 100) / 100)
         : totalPayableGbp
-      : input.paymentStatus === "Refunded"
+      : effectiveStatus === "Refunded"
         ? 0
         : Math.max(0, Math.round((Number(input.amountPaidGbp) || 0) * 100) / 100);
 
   const outstandingBalanceGbp = computeOutstandingBalance(
     totalPayableGbp,
     amountPaidGbp,
-    input.paymentStatus || "Pending"
+    effectiveStatus
   );
 
   return {
@@ -382,9 +413,98 @@ export function sanitizePaymentStatus(raw?: string): CosPaymentStatus {
   if (raw === "Paid" || raw === "Failed" || raw === "Refunded" || raw === "Pending") {
     return raw;
   }
-  // Legacy records marked "Waived" map cleanly to Refunded/Settled? Map to Paid with £0 or Pending.
   if (raw === "Waived") return "Paid";
-  return "Pending";
+  return "Paid";
+}
+
+export function normalizeLegacyCosPaymentRecord<T extends Partial<CosAllocation>>(
+  cos: T
+): T {
+  if (cos.default1035PaidMigrated) {
+    return cos;
+  }
+  // Pre-migration records that defaulted to Pending or £600 default to £1,035 Paid
+  if (cos.paymentStatus === "Failed" || cos.paymentStatus === "Refunded") {
+    return cos;
+  }
+  const hasExplicitCustomAmount =
+    typeof cos.paymentAmountGbp === "number" &&
+    Number.isFinite(cos.paymentAmountGbp) &&
+    cos.paymentAmountGbp > 0 &&
+    cos.paymentAmountGbp !== 600;
+
+  const targetTotal = hasExplicitCustomAmount
+    ? cos.paymentAmountGbp!
+    : DEFAULT_COS_FEE_GBP;
+
+  return {
+    ...cos,
+    paymentStatus: "Paid",
+    proofStatus: "Verified",
+    paymentAmountGbp: targetTotal,
+    amountPaidGbp: targetTotal,
+    outstandingBalanceGbp: 0,
+    cosFeeGbp: hasExplicitCustomAmount ? cos.cosFeeGbp ?? targetTotal : DEFAULT_COS_FEE_GBP,
+    iscFeeGbp: hasExplicitCustomAmount ? cos.iscFeeGbp ?? 0 : 0,
+    priorityFeeGbp: hasExplicitCustomAmount ? cos.priorityFeeGbp ?? 0 : 0,
+    feeLineItems: [
+      {
+        feeId: "fee-cos-base",
+        name: "Standard CoS Fee",
+        category: "Base CoS Fee",
+        unitAmountGbp: targetTotal,
+        quantity: 1,
+        totalGbp: targetTotal,
+        perYear: false,
+        optional: false,
+      },
+    ],
+  };
+}
+
+export function normalizeLegacyCosTxRecord<T extends Partial<CosPaymentTransaction>>(
+  tx: T
+): T {
+  if (tx.default1035PaidMigrated) {
+    return tx;
+  }
+  if (tx.paymentStatus === "Failed" || tx.paymentStatus === "Refunded") {
+    return tx;
+  }
+  const hasExplicitCustomAmount =
+    typeof tx.totalPayableGbp === "number" &&
+    Number.isFinite(tx.totalPayableGbp) &&
+    tx.totalPayableGbp > 0 &&
+    tx.totalPayableGbp !== 600;
+
+  const targetTotal = hasExplicitCustomAmount
+    ? tx.totalPayableGbp!
+    : DEFAULT_COS_FEE_GBP;
+
+  return {
+    ...tx,
+    paymentStatus: "Paid",
+    proofStatus: "Verified",
+    verificationConfirmed: true,
+    totalPayableGbp: targetTotal,
+    amountPaidGbp: targetTotal,
+    outstandingBalanceGbp: 0,
+    feeLineItems:
+      Array.isArray(tx.feeLineItems) && tx.feeLineItems.length > 0 && hasExplicitCustomAmount
+        ? tx.feeLineItems
+        : [
+            {
+              feeId: "fee-cos-base",
+              name: "Standard CoS Fee",
+              category: "Base CoS Fee",
+              unitAmountGbp: targetTotal,
+              quantity: 1,
+              totalGbp: targetTotal,
+              perYear: false,
+              optional: false,
+            },
+          ],
+  };
 }
 
 // Legacy static fee calculator kept for backwards compatibility

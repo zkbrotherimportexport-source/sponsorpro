@@ -132,7 +132,7 @@ export function CosView() {
   const [sponsorSize, setSponsorSize] = useState<CosSponsorSize>("Small / Charitable");
   const [durationYears, setDurationYears] = useState(1);
   const [selectedFeeIds, setSelectedFeeIds] = useState<string[]>([]);
-  const [paymentStatus, setPaymentStatus] = useState<CosPaymentStatus>("Pending");
+  const [paymentStatus, setPaymentStatus] = useState<CosPaymentStatus>("Paid");
   const [paymentMethodId, setPaymentMethodId] = useState("");
   const [paymentReference, setPaymentReference] = useState("");
   const [payerName, setPayerName] = useState("");
@@ -227,7 +227,7 @@ export function CosView() {
     setSponsorSize("Small / Charitable");
     setDurationYears(1);
     setSelectedFeeIds([]);
-    setPaymentStatus("Pending");
+    setPaymentStatus("Paid");
     setPaymentMethodId(defaultMethod?.id || "");
     setPaymentReference(
       generateCosPaymentReference(

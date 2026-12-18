@@ -90,9 +90,13 @@ export function CosLedgerTab({ onSelectCos, onToast }: CosLedgerTabProps) {
         workerId: cos.workerId,
         workerName: cos.workerName,
         receiptNumber: resolved.receiptNumber || `RCPT-${cos.cosNumber}`,
-        paymentReference: resolved.paymentReference || "PENDING-REF",
+        paymentReference:
+          resolved.paymentReference ||
+          (resolved.paymentStatus === "Pending"
+            ? "PENDING-REF"
+            : `REF-${cos.cosNumber}`),
         paymentMethodId: resolved.paymentMethodId || "",
-        paymentMethodName: resolved.paymentMethod || "Configured Method",
+        paymentMethodName: resolved.paymentMethod || "Bank Transfer",
         paymentStatus: resolved.paymentStatus,
         proofStatus: resolved.proofStatus,
         proofUrl: resolved.proofUrl,

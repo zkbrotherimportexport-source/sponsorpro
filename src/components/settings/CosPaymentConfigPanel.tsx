@@ -96,7 +96,7 @@ export function CosPaymentConfigPanel({ onToast }: CosPaymentConfigPanelProps) {
         cosType: previewCosType,
         durationYears: previewYears,
         selectedOptionalFeeIds: previewOptionalIds,
-        paymentStatus: "Pending",
+        paymentStatus: "Paid",
       }),
     [draft, previewCosType, previewYears, previewOptionalIds]
   );

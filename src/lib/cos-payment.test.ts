@@ -7,6 +7,7 @@ import {
   COS_FEE_GBM_GBP,
   COS_FEE_TEMP_GBP,
   COS_PRIORITY_FEE_GBP,
+  DEFAULT_COS_FEE_GBP,
   DEFAULT_CONFIGURABLE_PAYMENT_METHODS,
   DEFAULT_COS_PAYMENT_CONFIG,
   formatPaymentStatusLabel,
@@ -14,6 +15,10 @@ import {
   generateReceiptNumber,
   ISC_RATE_LARGE_GBP,
   ISC_RATE_SMALL_GBP,
+  isLegacySeed600FeeConfig,
+  normalizeCosPaymentConfig,
+  normalizeLegacyCosPaymentRecord,
+  normalizeLegacyCosTxRecord,
   resolveCosPayment,
   sanitizeCardLast4,
   summarizeCosPayments,
@@ -232,17 +237,30 @@ test("calculateCosFeeBreakdown legacy helper remains compatible", () => {
   assert.equal(ISC_RATE_LARGE_GBP > 0, true);
 });
 
-test("resolveCosPayment resolves dynamic config defaults and legacy records safely", () => {
+test("resolveCosPayment defaults to £1,035 Paid and respects explicit Pending", () => {
   const resolved = resolveCosPayment({
     id: "cos-1",
     cosNumber: "C5572D962",
     cosType: "Defined",
     status: "Assigned",
   });
-  assert.equal(resolved.paymentStatus, "Pending");
-  assert.equal(resolved.totalAmountGbp, 600); // default base 250 + 1yr levy 350
-  assert.equal(resolved.outstandingBalanceGbp, 600);
-  assert.equal(resolved.proofStatus, "Not Submitted");
+  assert.equal(resolved.paymentStatus, "Paid");
+  assert.equal(resolved.totalAmountGbp, DEFAULT_COS_FEE_GBP);
+  assert.equal(resolved.amountPaidGbp, DEFAULT_COS_FEE_GBP);
+  assert.equal(resolved.outstandingBalanceGbp, 0);
+  assert.equal(resolved.proofStatus, "Verified");
+
+  const explicitPending = resolveCosPayment({
+    id: "cos-2",
+    cosNumber: "C5572D999",
+    cosType: "Undefined",
+    status: "Available",
+    paymentStatus: "Pending",
+    default1035PaidMigrated: true,
+  });
+  assert.equal(explicitPending.paymentStatus, "Pending");
+  assert.equal(explicitPending.totalAmountGbp, 1035);
+  assert.equal(explicitPending.outstandingBalanceGbp, 1035);
 });
 
 test("sanitizeCardLast4, generateCosPaymentReference, and generateReceiptNumber format cleanly", () => {
@@ -338,15 +356,93 @@ test("summarizeCosPayments and summarizeCosTransactions track Pending, Paid, Fai
   assert.equal(txSummary.totalOutstandingGbp, 600);
 });
 
-test("DEFAULT_CONFIGURABLE_PAYMENT_METHODS do not force proof uploads and formatPaymentStatusLabel formats statuses", () => {
+test("DEFAULT_CONFIGURABLE_PAYMENT_METHODS do not force proof uploads and formatPaymentStatusLabel defaults to Paid", () => {
   assert.equal(DEFAULT_CONFIGURABLE_PAYMENT_METHODS.length > 0, true);
   for (const method of DEFAULT_CONFIGURABLE_PAYMENT_METHODS) {
     assert.equal(method.requiresProof, false);
   }
 
   assert.equal(formatPaymentStatusLabel("Pending"), "Unpaid (Pending)");
-  assert.equal(formatPaymentStatusLabel(undefined), "Unpaid (Pending)");
+  assert.equal(formatPaymentStatusLabel(undefined), "Paid");
   assert.equal(formatPaymentStatusLabel("Paid"), "Paid");
   assert.equal(formatPaymentStatusLabel("Failed"), "Failed");
   assert.equal(formatPaymentStatusLabel("Refunded"), "Refunded");
+});
+
+test("legacy Pending/£600 records and seed fee configs migrate to £1,035 Paid without overriding explicit Pending", () => {
+  const legacyPendingCos = normalizeLegacyCosPaymentRecord({
+    id: "c-old",
+    cosNumber: "C5572D962",
+    paymentStatus: "Pending",
+    paymentAmountGbp: 600,
+    amountPaidGbp: 0,
+    outstandingBalanceGbp: 600,
+  });
+  assert.equal(legacyPendingCos.paymentStatus, "Paid");
+  assert.equal(legacyPendingCos.paymentAmountGbp, 1035);
+  assert.equal(legacyPendingCos.amountPaidGbp, 1035);
+  assert.equal(legacyPendingCos.outstandingBalanceGbp, 0);
+
+  const explicitPendingCos = normalizeLegacyCosPaymentRecord({
+    id: "c-manual-pending",
+    cosNumber: "C5572D963",
+    paymentStatus: "Pending",
+    paymentAmountGbp: 1035,
+    amountPaidGbp: 0,
+    outstandingBalanceGbp: 1035,
+    default1035PaidMigrated: true,
+  });
+  assert.equal(explicitPendingCos.paymentStatus, "Pending");
+  assert.equal(explicitPendingCos.outstandingBalanceGbp, 1035);
+
+  const legacyTx = normalizeLegacyCosTxRecord({
+    id: "tx-old",
+    paymentStatus: "Pending",
+    totalPayableGbp: 600,
+    amountPaidGbp: 0,
+    outstandingBalanceGbp: 600,
+  });
+  assert.equal(legacyTx.paymentStatus, "Paid");
+  assert.equal(legacyTx.totalPayableGbp, 1035);
+  assert.equal(legacyTx.amountPaidGbp, 1035);
+  assert.equal(legacyTx.outstandingBalanceGbp, 0);
+
+  const oldSeedCfg = normalizeCosPaymentConfig({
+    feeItems: [
+      {
+        id: "fee-cos-base",
+        code: "COS-BASE",
+        name: "CoS Application & Assignment Fee",
+        description: "",
+        category: "Base CoS Fee",
+        amountGbp: 250,
+        appliesToCosType: "All",
+        perYear: false,
+        optional: false,
+        active: true,
+        sortOrder: 1,
+      },
+      {
+        id: "fee-annual-levy",
+        code: "SPONSOR-LEVY",
+        name: "Annual Sponsorship Compliance Levy",
+        description: "",
+        category: "Per-Year Surcharge",
+        amountGbp: 350,
+        appliesToCosType: "All",
+        perYear: true,
+        optional: false,
+        active: true,
+        sortOrder: 2,
+      },
+    ],
+  });
+  assert.equal(isLegacySeed600FeeConfig(oldSeedCfg.feeItems), false);
+  const feeTotal = calculateDynamicCosFees(oldSeedCfg, {
+    cosType: "Defined",
+    durationYears: 2,
+  });
+  assert.equal(feeTotal.totalPayableGbp, 1035);
+  assert.equal(feeTotal.amountPaidGbp, 1035);
+  assert.equal(feeTotal.outstandingBalanceGbp, 0);
 });

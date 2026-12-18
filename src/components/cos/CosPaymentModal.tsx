@@ -74,7 +74,7 @@ export function CosPaymentModal({
 
   const [durationYears, setDurationYears] = useState<number>(1);
   const [selectedFeeIds, setSelectedFeeIds] = useState<string[]>([]);
-  const [paymentStatus, setPaymentStatus] = useState<CosPaymentStatus>("Pending");
+  const [paymentStatus, setPaymentStatus] = useState<CosPaymentStatus>("Paid");
   const [paymentMethodId, setPaymentMethodId] = useState<string>("");
   const [paymentReference, setPaymentReference] = useState<string>("");
   const [payerName, setPayerName] = useState<string>("");

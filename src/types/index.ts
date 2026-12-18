@@ -166,6 +166,7 @@ export interface CosPaymentConfigSettings {
   receiptIssuerNote: string;
   feeItems: ConfigurableFeeItem[];
   paymentMethods: ConfigurablePaymentMethod[];
+  default1035Migrated?: boolean;
   updatedAt: string;
 }
 
@@ -213,6 +214,7 @@ export interface CosPaymentTransaction {
   verifiedBy?: string;
   verifiedByName?: string;
   verifiedAt?: string;
+  default1035PaidMigrated?: boolean;
   updatedAt: string;
 }
 
@@ -276,6 +278,7 @@ export interface CosAllocation {
   archivedPreviousStatus?: CosStatus;
   archivedWorkerId?: string;
   archivedWorkerName?: string;
+  default1035PaidMigrated?: boolean;
   createdAt: string;
   updatedAt: string;
 }
