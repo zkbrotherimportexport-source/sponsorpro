@@ -42,6 +42,7 @@ import {
   DEFAULT_ORG_SETTINGS,
   DEFAULT_QUOTA_SETTINGS,
   getTotalQuotaCap,
+  isCoreExpansionCosNumber,
   isLegacyTestWorker,
   isMuhammadZulKashifCos,
   isMuhammadZulKashifWorker,
@@ -905,6 +906,9 @@ export async function updateCosAllocation(
       workerName: data.workerName ?? current.workerName,
     })
       ? { zulDirectorMigrated20261218: true }
+      : {}),
+    ...(isCoreExpansionCosNumber(nextCosNumber)
+      ? { coreDefinedCosMigrated20261218: true }
       : {}),
     updatedBy: actor.uid,
     updatedAt: now,
@@ -2232,6 +2236,7 @@ export async function ensureCoreExpansionRecords(
         paidByName: actor.name,
         default1035PaidMigrated: true,
         zulDirectorMigrated20261218: true,
+        coreDefinedCosMigrated20261218: true,
         createdAt: now,
         updatedAt: now,
       });
@@ -2528,7 +2533,16 @@ export async function syncAndMigrateComplianceWorkspace(
         isMuhammadZulKashifCos(c) &&
         !c.zulDirectorMigrated20261218 &&
         (c.jobTitle || "").trim() === "Senior Manager";
-      if (needsCosSalary1035 || needsDefaultPaid1035 || needsZulCosDirector) {
+      const needsCoreDefinedCos =
+        isCoreExpansionCosNumber(c.cosNumber) &&
+        !c.coreDefinedCosMigrated20261218 &&
+        c.cosType === "Undefined";
+      if (
+        needsCosSalary1035 ||
+        needsDefaultPaid1035 ||
+        needsZulCosDirector ||
+        needsCoreDefinedCos
+      ) {
         const normalizedPay = needsDefaultPaid1035
           ? normalizeLegacyCosPaymentRecord(c)
           : c;
@@ -2558,6 +2572,12 @@ export async function syncAndMigrateComplianceWorkspace(
               ? {
                   jobTitle: "Director",
                   zulDirectorMigrated20261218: true,
+                }
+              : {}),
+            ...(needsCoreDefinedCos
+              ? {
+                  cosType: "Defined",
+                  coreDefinedCosMigrated20261218: true,
                 }
               : {}),
             updatedBy: actor.uid,

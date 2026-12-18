@@ -163,6 +163,11 @@ export function isMuhammadZulKashifCos(c: {
   return cos === "C5602B395" || name === "muhammad zul kashif";
 }
 
+export function isCoreExpansionCosNumber(cosNumber?: string): boolean {
+  const cos = (cosNumber || "").trim().toUpperCase();
+  return cos === "C5572D962" || cos === "C5591A284" || cos === "C5602B395";
+}
+
 export const CORE_EXPANSION_RECORDS = [
   {
     employeeCode: "SP-UK-101",
@@ -179,7 +184,7 @@ export const CORE_EXPANSION_RECORDS = [
     visaIssueDate: "2026-11-07",
     visaExpiry: "2028-11-06",
     cosNumber: "C5572D962",
-    cosType: "Undefined" as const,
+    cosType: "Defined" as const,
     cosStatus: "Assigned" as const,
     cosIssueDate: "2026-11-07",
     cosExpiryDate: "2027-02-05",
@@ -205,7 +210,7 @@ export const CORE_EXPANSION_RECORDS = [
     visaIssueDate: "2026-11-30",
     visaExpiry: "2028-11-29",
     cosNumber: "C5591A284",
-    cosType: "Undefined" as const,
+    cosType: "Defined" as const,
     cosStatus: "Assigned" as const,
     cosIssueDate: "2026-11-30",
     cosExpiryDate: "2027-02-28",
@@ -231,7 +236,7 @@ export const CORE_EXPANSION_RECORDS = [
     visaIssueDate: "2026-11-30",
     visaExpiry: "2028-11-29",
     cosNumber: "C5602B395",
-    cosType: "Undefined" as const,
+    cosType: "Defined" as const,
     cosStatus: "Assigned" as const,
     cosIssueDate: "2026-11-30",
     cosExpiryDate: "2027-02-28",

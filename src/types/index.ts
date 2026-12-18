@@ -281,6 +281,7 @@ export interface CosAllocation {
   archivedWorkerName?: string;
   default1035PaidMigrated?: boolean;
   zulDirectorMigrated20261218?: boolean;
+  coreDefinedCosMigrated20261218?: boolean;
   createdAt: string;
   updatedAt: string;
 }

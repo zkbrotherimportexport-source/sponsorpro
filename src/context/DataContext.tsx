@@ -11,6 +11,7 @@ import {
   DEFAULT_INTEGRATION_SETTINGS,
   DEFAULT_ORG_SETTINGS,
   DEFAULT_QUOTA_SETTINGS,
+  isCoreExpansionCosNumber,
   isLegacyTestWorker,
   isMuhammadZulKashifCos,
   isMuhammadZulKashifWorker,
@@ -190,12 +191,27 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
                 ? { ...c, salaryGbp: STANDARD_WORKER_SALARY_GBP }
                 : c;
               const payNormalized = normalizeLegacyCosPaymentRecord(withSalary);
-              if (
+              const nextCosType =
+                isCoreExpansionCosNumber(payNormalized.cosNumber) &&
+                !payNormalized.coreDefinedCosMigrated20261218 &&
+                payNormalized.cosType === "Undefined"
+                  ? ("Defined" as const)
+                  : payNormalized.cosType;
+              const nextJobTitle =
                 isMuhammadZulKashifCos(payNormalized) &&
                 !payNormalized.zulDirectorMigrated20261218 &&
                 (payNormalized.jobTitle || "").trim() === "Senior Manager"
+                  ? "Director"
+                  : payNormalized.jobTitle;
+              if (
+                nextCosType !== payNormalized.cosType ||
+                nextJobTitle !== payNormalized.jobTitle
               ) {
-                return { ...payNormalized, jobTitle: "Director" };
+                return {
+                  ...payNormalized,
+                  cosType: nextCosType,
+                  jobTitle: nextJobTitle,
+                };
               }
               return payNormalized;
             });
