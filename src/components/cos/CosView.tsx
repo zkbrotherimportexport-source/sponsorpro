@@ -1,14 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Award,
   CreditCard,
   Edit3,
-  ExternalLink,
   Eye,
-  FileCheck2,
   Filter,
   Info,
   Plus,
@@ -16,42 +14,42 @@ import {
   RefreshCw,
   RotateCcw,
   Settings2,
-  ShieldCheck,
   SlidersHorizontal,
   Trash2,
-  Upload,
   UserPlus,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
 import { CosPaymentModal } from "@/components/cos/CosPaymentModal";
 import { CosLedgerTab } from "@/components/cos/CosLedgerTab";
+import { QuickPaymentActionMenu } from "@/components/cos/QuickPaymentActionMenu";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { DeletedArchiveModal } from "@/components/ui/DeletedArchiveModal";
 import { Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Pagination } from "@/components/ui/Pagination";
 import { SortHeader } from "@/components/ui/SortHeader";
-import { ToastStack, type ToastMessage } from "@/components/ui/Toast";
-import { BRANCHES, SOC_CODES } from "@/lib/constants";
+import { ToastStack, type ToastAction, type ToastMessage } from "@/components/ui/Toast";
+import { BRANCHES, SOC_CODES, STANDARD_WORKER_SALARY_GBP } from "@/lib/constants";
 import {
   calculateDynamicCosFees,
   computeOutstandingBalance,
   COS_FEE_GBM_GBP,
   COS_PAYMENT_STATUSES,
+  formatPaymentStatusLabel,
   generateCosPaymentReference,
   normalizeCosPaymentConfig,
   resolveCosPayment,
   sanitizeCardLast4,
   summarizeCosPayments,
-  validatePaymentVerificationGate,
 } from "@/lib/cos-payment";
-import { uploadToCloudinary, validateDocumentFile } from "@/lib/cloudinary/client";
 import { cosSchema, quotaSettingsSchema } from "@/lib/schemas";
 import {
   createCosAllocation,
   deleteCosAllocation,
+  permanentlyDeleteRecord,
+  restoreCosAllocation,
   saveSettingsDoc,
-  submitCosPaymentSubmission,
   updateCosAllocation,
 } from "@/lib/firebase/firestore-service";
 import {
@@ -72,12 +70,11 @@ import type {
 } from "@/types";
 
 export function CosView() {
-  const { actor, permissions, permissionError, getIdToken } = useAuth();
+  const { actor, permissions, permissionError } = useAuth();
   const {
     cosAllocations,
-    cosTransactions,
+    archivedCosAllocations,
     cosPaymentConfig,
-    integrationSettings,
     workers,
     quotaSettings,
     syncing,
@@ -112,6 +109,7 @@ export function CosView() {
   const [editingCos, setEditingCos] = useState<CosAllocation | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CosAllocation | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   // Form states
@@ -121,7 +119,7 @@ export function CosView() {
   const [workerId, setWorkerId] = useState("");
   const [jobTitle, setJobTitle] = useState("");
   const [socCode, setSocCode] = useState("1161");
-  const [salaryGbp, setSalaryGbp] = useState("38700");
+  const [salaryGbp, setSalaryGbp] = useState(String(STANDARD_WORKER_SALARY_GBP));
   const [branch, setBranch] = useState(BRANCHES[0]);
   const [issueDate, setIssueDate] = useState("");
   const [expiryDate, setExpiryDate] = useState("");
@@ -140,13 +138,7 @@ export function CosView() {
   const [payerName, setPayerName] = useState("");
   const [cardLast4, setCardLast4] = useState("");
   const [paymentNotes, setPaymentNotes] = useState("");
-  const [proofUrl, setProofUrl] = useState("");
-  const [proofFileName, setProofFileName] = useState("");
-  const [proofPublicId, setProofPublicId] = useState("");
-  const [uploadingProof, setUploadingProof] = useState(false);
-  const [verificationConfirmed, setVerificationConfirmed] = useState(false);
   const [rejectionReason, setRejectionReason] = useState("");
-  const proofInputRef = useRef<HTMLInputElement | null>(null);
 
   const [formErr, setFormErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -157,10 +149,13 @@ export function CosView() {
   const [allocationYear, setAllocationYear] = useState(quotaSettings.allocationYear);
   const [licenceExpiryDate, setLicenceExpiryDate] = useState(quotaSettings.licenceExpiryDate);
 
-  const pushToast = (type: "success" | "error", text: string) => {
+  const pushToast = (type: "success" | "error", text: string, action?: ToastAction) => {
     const id = Date.now() + Math.random();
-    setToasts((p) => [...p, { id, type, text }]);
-    setTimeout(() => setToasts((p) => p.filter((t) => t.id !== id)), 4500);
+    setToasts((p) => [...p, { id, type, text, action }]);
+    setTimeout(
+      () => setToasts((p) => p.filter((t) => t.id !== id)),
+      action ? 9000 : 4500
+    );
   };
 
   const definedUsed = cosAllocations.filter(
@@ -174,12 +169,7 @@ export function CosView() {
     [cosAllocations, normalizedPaymentConfig]
   );
 
-  const pendingReviewCount = useMemo(() => {
-    const txPending = cosTransactions.filter(
-      (t) => t.paymentStatus === "Pending" && t.proofStatus === "Pending Review"
-    ).length;
-    return Math.max(txPending, paymentSummary.pendingVerificationCount);
-  }, [cosTransactions, paymentSummary.pendingVerificationCount]);
+  const pendingReviewCount = paymentSummary.pendingCount;
 
   const optionalFeeItems = useMemo(
     () =>
@@ -222,7 +212,7 @@ export function CosView() {
     setWorkerId(preWorker ? preWorker.id : "");
     setJobTitle(preWorker ? preWorker.jobTitle : "");
     setSocCode(preWorker ? preWorker.socCode : "1161");
-    setSalaryGbp(preWorker ? String(preWorker.salaryGbp) : "38700");
+    setSalaryGbp(preWorker ? String(preWorker.salaryGbp) : String(STANDARD_WORKER_SALARY_GBP));
     setBranch(preWorker ? preWorker.branch : BRANCHES[0]);
     const today = new Date().toISOString().slice(0, 10);
     const in90 = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
@@ -249,10 +239,6 @@ export function CosView() {
     setPayerName(actor?.name || "");
     setCardLast4("");
     setPaymentNotes("");
-    setProofUrl("");
-    setProofFileName("");
-    setProofPublicId("");
-    setVerificationConfirmed(false);
     setRejectionReason("");
     setModalOpen(true);
   };
@@ -296,53 +282,8 @@ export function CosView() {
     setPayerName(resolvedPay.payerName || actor?.name || "");
     setCardLast4(resolvedPay.cardLast4 || "");
     setPaymentNotes(resolvedPay.paymentNotes || "");
-    setProofUrl(resolvedPay.proofUrl || "");
-    setProofFileName(resolvedPay.proofFileName || "");
-    setProofPublicId(c.proofPublicId || "");
-    setVerificationConfirmed(resolvedPay.paymentStatus === "Paid");
     setRejectionReason(resolvedPay.rejectionReason || "");
     setModalOpen(true);
-  };
-
-  const handleModalProofUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setFormErr(null);
-
-    const validationErr = validateDocumentFile(file);
-    if (validationErr) {
-      setFormErr(validationErr);
-      e.target.value = "";
-      return;
-    }
-
-    if (!integrationSettings.cloudinaryCloudName?.trim()) {
-      setFormErr(
-        "File upload storage is not configured in Settings → System Config. Paste a verified HTTPS receipt link below instead."
-      );
-      e.target.value = "";
-      return;
-    }
-
-    setUploadingProof(true);
-    try {
-      const token = await getIdToken();
-      const uploaded = await uploadToCloudinary({
-        file,
-        cloudName: integrationSettings.cloudinaryCloudName,
-        uploadPreset: integrationSettings.cloudinaryUploadPreset,
-        folder: `${integrationSettings.cloudinaryFolder || "sponsorpro/documents"}/cos-proofs`,
-        authToken: token ?? undefined,
-      });
-      setProofUrl(uploaded.secureUrl);
-      setProofFileName(file.name);
-      setProofPublicId(uploaded.publicId);
-    } catch (err) {
-      setFormErr(getFriendlyErrorMessage(err, "Failed to upload payment proof."));
-    } finally {
-      setUploadingProof(false);
-      e.target.value = "";
-    }
   };
 
   const handleSaveCos = async (e: React.FormEvent) => {
@@ -355,27 +296,13 @@ export function CosView() {
       return;
     }
     if (!permissions.canManageCos) {
-      setFormErr("Only Managers or Administrators can create or edit CoS records.");
+      setFormErr("You do not have permission to create or edit CoS records.");
       return;
     }
 
-    if (
-      paymentStatus === "Paid" ||
-      paymentStatus === "Failed" ||
-      paymentStatus === "Refunded"
-    ) {
-      const gate = validatePaymentVerificationGate({
-        targetStatus: paymentStatus,
-        canVerifyPayments: permissions.canVerifyCosPayments,
-        verificationConfirmed,
-        requiresProof: Boolean(selectedMethod?.requiresProof),
-        hasProof: Boolean(proofUrl.trim()),
-        rejectionReason,
-      });
-      if (!gate.ok) {
-        setFormErr(gate.error || "Payment verification gate check failed.");
-        return;
-      }
+    if (paymentStatus === "Failed" && rejectionReason.trim().length < 3) {
+      setFormErr("Provide a short failure reason (at least 3 characters).");
+      return;
     }
 
     const linkedWorker = workers.find((w) => w.id === workerId);
@@ -392,9 +319,7 @@ export function CosView() {
         ? "Verified"
         : paymentStatus === "Failed"
           ? "Rejected"
-          : proofUrl.trim()
-            ? "Pending Review"
-            : "Not Submitted";
+          : "Not Submitted";
 
     const parsed = cosSchema.safeParse({
       cosNumber: cosNumber.toUpperCase(),
@@ -434,9 +359,6 @@ export function CosView() {
       payerName: payerName.trim(),
       cardLast4: isCard ? sanitizeCardLast4(cardLast4) : "",
       paymentNotes: paymentNotes.trim(),
-      proofUrl: proofUrl.trim(),
-      proofFileName: proofFileName.trim(),
-      proofPublicId,
       proofStatus,
       rejectionReason: paymentStatus === "Failed" ? rejectionReason.trim() : "",
     });
@@ -452,39 +374,8 @@ export function CosView() {
         await updateCosAllocation(editingCos.id, parsed.data, actor);
         pushToast("success", `Updated CoS ${parsed.data.cosNumber}.`);
       } else {
-        const createdId = await createCosAllocation(parsed.data, actor);
-        if (proofUrl.trim() && paymentStatus === "Pending" && selectedMethod) {
-          await submitCosPaymentSubmission(
-            {
-              cosId: createdId,
-              cosNumber: parsed.data.cosNumber,
-              workerId: parsed.data.workerId,
-              workerName: parsed.data.workerName,
-              paymentMethodId: selectedMethod.id,
-              paymentMethodName: selectedMethod.name,
-              paymentReference:
-                parsed.data.paymentReference ||
-                generateCosPaymentReference(parsed.data.cosNumber),
-              payerName: parsed.data.payerName || actor.name,
-              cardLast4: parsed.data.cardLast4,
-              proofUrl: proofUrl.trim(),
-              proofFileName: proofFileName.trim() || "payment-receipt",
-              proofPublicId,
-              feeLineItems: dynamicFeeResult.lineItems,
-              selectedFeeIds,
-              durationYears,
-              totalPayableGbp: totalDueGbp,
-              submissionNote: parsed.data.paymentNotes,
-            },
-            actor
-          ).catch(() => {});
-        }
-        const payLabel =
-          parsed.data.paymentStatus === "Paid"
-            ? ` (Paid ${formatCurrencyGbp(parsed.data.paymentAmountGbp)})`
-            : proofUrl.trim()
-              ? " (Proof submitted for review)"
-              : "";
+        await createCosAllocation(parsed.data, actor);
+        const payLabel = ` (${formatPaymentStatusLabel(parsed.data.paymentStatus)} · ${formatCurrencyGbp(parsed.data.paymentAmountGbp)})`;
         pushToast("success", `Allocated CoS ${parsed.data.cosNumber}${payLabel}.`);
       }
       setModalOpen(false);
@@ -532,12 +423,23 @@ export function CosView() {
       );
       return;
     }
-    if (!permissions.canManageUsers || !deleteTarget) return;
+    if (!permissions.canManageCos || !deleteTarget) return;
+    const target = deleteTarget;
     setDeleting(true);
     try {
-      await deleteCosAllocation(deleteTarget.id, deleteTarget.cosNumber, actor);
-      pushToast("success", `Deleted CoS ${deleteTarget.cosNumber}.`);
+      await deleteCosAllocation(target.id, target.cosNumber, actor);
       setDeleteTarget(null);
+      pushToast("success", `Moved CoS ${target.cosNumber} to Recently Deleted.`, {
+        label: "Undo",
+        onClick: async () => {
+          try {
+            await restoreCosAllocation(target.id, actor);
+            pushToast("success", `Restored CoS ${target.cosNumber}.`);
+          } catch (err) {
+            pushToast("error", getFriendlyErrorMessage(err, "Unable to restore CoS."));
+          }
+        },
+      });
     } catch (err) {
       pushToast("error", getFriendlyErrorMessage(err, "Delete failed."));
     } finally {
@@ -656,6 +558,21 @@ export function CosView() {
         </div>
 
         <div className="grid w-full grid-cols-2 gap-2.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-2.5 shrink-0">
+          {permissions.canManageCos && (
+            <button
+              type="button"
+              onClick={() => setArchiveOpen(true)}
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 whitespace-nowrap"
+            >
+              <RotateCcw className="h-3.5 w-3.5 shrink-0 text-[#1a365d]" />
+              <span>Recently Deleted</span>
+              {archivedCosAllocations.length > 0 && (
+                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 tabular-nums">
+                  {archivedCosAllocations.length}
+                </span>
+              )}
+            </button>
+          )}
           {permissions.canManageSettings && (
             <Link
               href="/settings?tab=fees"
@@ -817,7 +734,7 @@ export function CosView() {
           </div>
           <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
             Bal {formatCurrencyGbp(paymentSummary.totalOutstandingGbp)}
-            {pendingReviewCount > 0 ? ` · ${pendingReviewCount} proof review` : ""}
+            {pendingReviewCount > 0 ? ` · ${pendingReviewCount} unpaid` : ""}
           </p>
         </div>
       </div>
@@ -890,7 +807,7 @@ export function CosView() {
             <option value="All">All Payments</option>
             {COS_PAYMENT_STATUSES.map((st) => (
               <option key={st} value={st}>
-                Payment: {st}
+                {formatPaymentStatusLabel(st)}
               </option>
             ))}
           </select>
@@ -931,31 +848,28 @@ export function CosView() {
               <table className="w-full border-collapse text-left text-xs">
                 <thead className="border-b border-slate-200 bg-slate-50/90">
                   <tr>
-                    <th className="px-4 py-3">
-                      <SortHeader label="CoS Reference" field="cosNumber" sortField={sortField} sortDir={sortDir} onSort={handleSort} />
+                    <th className="px-2.5 py-3">
+                      <SortHeader label="CoS & Type" field="cosNumber" sortField={sortField} sortDir={sortDir} onSort={handleSort} />
                     </th>
-                    <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                      Type
-                    </th>
-                    <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <th className="px-2.5 py-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       Assigned Worker
                     </th>
-                    <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <th className="px-2.5 py-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       Role &amp; SOC
                     </th>
-                    <th className="px-4 py-3">
-                      <SortHeader label="Salary" field="salaryGbp" sortField={sortField} sortDir={sortDir} onSort={handleSort} />
+                    <th className="px-2 py-3 whitespace-nowrap">
+                      <SortHeader label="CoS Fees" field="salaryGbp" sortField={sortField} sortDir={sortDir} onSort={handleSort} />
                     </th>
-                    <th className="px-4 py-3">
+                    <th className="px-2.5 py-3">
                       <SortHeader label="Payment & Fees" field="paymentAmountGbp" sortField={sortField} sortDir={sortDir} onSort={handleSort} />
                     </th>
-                    <th className="px-4 py-3">
+                    <th className="px-2 py-3">
                       <SortHeader label="CoS Expiry" field="expiryDate" sortField={sortField} sortDir={sortDir} onSort={handleSort} />
                     </th>
-                    <th className="px-4 py-3">
+                    <th className="px-2 py-3">
                       <SortHeader label="Status" field="status" sortField={sortField} sortDir={sortDir} onSort={handleSort} />
                     </th>
-                    <th className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <th className="px-2.5 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       Actions
                     </th>
                   </tr>
@@ -964,51 +878,41 @@ export function CosView() {
                   {paginated.map((c) => {
                     const days = getDaysUntilExpiry(c.expiryDate);
                     const pay = resolveCosPayment(c, normalizedPaymentConfig);
-                    const needsVerify =
-                      permissions.canVerifyCosPayments &&
-                      pay.paymentStatus === "Pending" &&
-                      pay.proofStatus === "Pending Review";
                     return (
                       <tr key={c.id} className="hover:bg-slate-50/80">
-                        <td className="px-4 py-3.5 font-mono font-bold text-[#1a365d]">
-                          {c.cosNumber}
-                        </td>
-                        <td className="px-4 py-3.5">
+                        <td className="px-2.5 py-3 whitespace-nowrap">
+                          <div className="font-mono font-bold text-[#1a365d]">
+                            {c.cosNumber}
+                          </div>
                           <StatusBadge
                             label={c.cosType}
                             tone={c.cosType === "Defined" ? "navy" : "gold"}
                             dot={false}
+                            className="mt-1 px-1.5 py-0 text-[10px]"
                           />
                         </td>
-                        <td className="px-4 py-3.5 font-medium text-slate-800">
+                        <td className="px-2.5 py-3 font-medium text-slate-800">
                           {c.workerName || <span className="text-slate-400">Unassigned</span>}
                         </td>
-                        <td className="px-4 py-3.5">
+                        <td className="px-2.5 py-3">
                           <div className="font-medium text-slate-800">{c.jobTitle}</div>
                           <div className="text-[11px] text-slate-500">
                             SOC {c.socCode} · {c.branch}
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 font-semibold text-slate-800 tabular-nums">
+                        <td className="px-2.5 py-3 font-semibold text-slate-800 tabular-nums whitespace-nowrap">
                           {formatCurrencyGbp(c.salaryGbp)}
                         </td>
-                        <td className="px-4 py-3.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
+                        <td className="px-2.5 py-3">
+                          <div className="flex flex-wrap items-center gap-1">
                             <span className="font-semibold text-slate-900 tabular-nums">
                               {formatCurrencyGbp(pay.totalAmountGbp)}
                             </span>
                             <StatusBadge
-                              label={pay.paymentStatus}
+                              label={formatPaymentStatusLabel(pay.paymentStatus)}
                               dot={false}
-                              className="px-2 py-0 text-[10px]"
+                              className="px-1.5 py-0 text-[10px]"
                             />
-                            {pay.proofStatus !== "Not Submitted" && (
-                              <StatusBadge
-                                label={pay.proofStatus}
-                                dot={false}
-                                className="px-2 py-0 text-[10px]"
-                              />
-                            )}
                           </div>
                           {pay.outstandingBalanceGbp > 0 && (
                             <div className="mt-0.5 text-[10px] font-medium text-amber-700 tabular-nums">
@@ -1021,7 +925,7 @@ export function CosView() {
                             </div>
                           )}
                         </td>
-                        <td className="px-4 py-3.5">
+                        <td className="px-2.5 py-3 whitespace-nowrap">
                           <div className="tabular-nums">{formatDate(c.expiryDate)}</div>
                           {c.status === "Assigned" && days !== null && (
                             <span
@@ -1033,58 +937,31 @@ export function CosView() {
                             </span>
                           )}
                         </td>
-                        <td className="px-4 py-3.5">
+                        <td className="px-2 py-3">
                           <StatusBadge label={c.status} />
                         </td>
-                        <td className="px-4 py-3.5 text-right">
-                          <div className="flex justify-end gap-1">
+                        <td className="px-2.5 py-3 text-right">
+                          <div className="flex items-center justify-end gap-1">
                             <button
                               type="button"
                               onClick={() => setViewCos(c)}
-                              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#1a365d]"
+                              className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-[#1a365d]"
                               title={`View CoS ${c.cosNumber}`}
                               aria-label={`View CoS ${c.cosNumber}`}
                             >
                               <Eye className="h-4 w-4" />
                             </button>
-                            {needsVerify ? (
-                              <button
-                                type="button"
-                                onClick={() => setPaymentTarget(c)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-700 whitespace-nowrap"
-                                title={`Verify payment proof for CoS ${c.cosNumber}`}
-                              >
-                                <ShieldCheck className="h-3 w-3" />
-                                Verify
-                              </button>
-                            ) : pay.paymentStatus === "Pending" ||
-                              pay.paymentStatus === "Failed" ? (
-                              <button
-                                type="button"
-                                onClick={() => setPaymentTarget(c)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
-                                title={`Submit payment or proof for CoS ${c.cosNumber}`}
-                              >
-                                <CreditCard className="h-3 w-3" />
-                                Pay / Proof
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setPaymentTarget(c)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-[#1a365d] hover:bg-slate-50 whitespace-nowrap"
-                                title={`Receipt for CoS ${c.cosNumber}`}
-                              >
-                                <Receipt className="h-3 w-3 text-[#d4af37]" />
-                                Receipt
-                              </button>
-                            )}
+                            <QuickPaymentActionMenu
+                              cos={c}
+                              onOpenModal={setPaymentTarget}
+                              onToast={pushToast}
+                            />
                             {permissions.canManageCos &&
                               (c.status === "Available" || c.status === "Draft") && (
                                 <button
                                   type="button"
                                   onClick={() => openEditModal(c)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-[#1a365d] hover:bg-slate-100 whitespace-nowrap"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-1.5 py-1 text-[11px] font-semibold text-[#1a365d] hover:bg-slate-100 whitespace-nowrap"
                                   title={`Assign CoS ${c.cosNumber}`}
                                 >
                                   <UserPlus className="h-3 w-3 text-[#d4af37]" />
@@ -1095,18 +972,18 @@ export function CosView() {
                               <button
                                 type="button"
                                 onClick={() => openEditModal(c)}
-                                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#1a365d]"
+                                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-[#1a365d]"
                                 title={`Edit CoS ${c.cosNumber}`}
                                 aria-label={`Edit CoS ${c.cosNumber}`}
                               >
                                 <Edit3 className="h-4 w-4" />
                               </button>
                             )}
-                            {permissions.canManageUsers && (
+                            {permissions.canManageCos && (
                               <button
                                 type="button"
                                 onClick={() => setDeleteTarget(c)}
-                                className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                                 title={`Delete CoS ${c.cosNumber}`}
                                 aria-label={`Delete CoS ${c.cosNumber}`}
                               >
@@ -1147,7 +1024,7 @@ export function CosView() {
                           {formatCurrencyGbp(pay.totalAmountGbp)}
                         </span>
                         <StatusBadge
-                          label={pay.paymentStatus}
+                          label={formatPaymentStatusLabel(pay.paymentStatus)}
                           dot={false}
                           className="px-2 py-0 text-[10px]"
                         />
@@ -1157,27 +1034,11 @@ export function CosView() {
                           </span>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setPaymentTarget(c)}
-                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${
-                          pay.paymentStatus === "Pending" || pay.paymentStatus === "Failed"
-                            ? "bg-emerald-700 text-white"
-                            : "border border-slate-200 bg-white text-[#1a365d]"
-                        }`}
-                      >
-                        {pay.paymentStatus === "Pending" || pay.paymentStatus === "Failed" ? (
-                          <>
-                            <CreditCard className="h-3 w-3" />
-                            Pay / Proof
-                          </>
-                        ) : (
-                          <>
-                            <Receipt className="h-3 w-3 text-[#d4af37]" />
-                            Receipt
-                          </>
-                        )}
-                      </button>
+                      <QuickPaymentActionMenu
+                        cos={c}
+                        onOpenModal={setPaymentTarget}
+                        onToast={pushToast}
+                      />
                     </div>
                     <div className="flex items-center gap-2 pt-1">
                       <button
@@ -1198,7 +1059,7 @@ export function CosView() {
                           Edit
                         </button>
                       )}
-                      {permissions.canManageUsers && (
+                      {permissions.canManageCos && (
                         <button
                           type="button"
                           onClick={() => setDeleteTarget(c)}
@@ -1328,7 +1189,7 @@ export function CosView() {
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">Salary (GBP £) *</label>
+              <label className="mb-1 block text-xs font-medium text-slate-700">CoS Fees (GBP £) *</label>
               <input
                 type="number"
                 required
@@ -1411,14 +1272,10 @@ export function CosView() {
                   onChange={(e) => setPaymentStatus(e.target.value as CosPaymentStatus)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
                 >
-                  <option value="Pending">Pending (Awaiting Payment / Verification)</option>
-                  {permissions.canVerifyCosPayments && (
-                    <>
-                      <option value="Paid">Paid (Requires Verified Confirmation)</option>
-                      <option value="Failed">Failed</option>
-                      <option value="Refunded">Refunded</option>
-                    </>
-                  )}
+                  <option value="Pending">Unpaid (Pending)</option>
+                  <option value="Paid">Paid</option>
+                  <option value="Failed">Failed</option>
+                  <option value="Refunded">Refunded</option>
                 </select>
               </div>
             </div>
@@ -1527,9 +1384,6 @@ export function CosView() {
                     <Info className="h-3 w-3 text-[#d4af37]" />
                     {selectedMethod.name} Instructions
                   </span>
-                  <span className="text-[10px] text-slate-500">
-                    {selectedMethod.requiresProof ? "Proof Required" : "Proof Optional"}
-                  </span>
                 </div>
                 {selectedMethod.instructions && <p>{selectedMethod.instructions}</p>}
                 {selectedMethod.accountDetails && (
@@ -1564,73 +1418,11 @@ export function CosView() {
               )}
             </div>
 
-            {/* Proof Upload / Receipt Link */}
-            <div className="rounded-lg border border-dashed border-slate-300 bg-white p-2.5 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-slate-700">
-                  Attach Proof of Payment / Receipt (Optional)
-                </span>
-                <input
-                  ref={proofInputRef}
-                  type="file"
-                  accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx"
-                  onChange={handleModalProofUpload}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  disabled={uploadingProof}
-                  onClick={() => proofInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-[#1a365d] hover:bg-slate-100"
-                >
-                  <Upload className="h-3 w-3 text-[#d4af37]" />
-                  {uploadingProof ? "Uploading..." : "Upload Receipt"}
-                </button>
-              </div>
-              <input
-                type="url"
-                value={proofUrl}
-                onChange={(e) => setProofUrl(e.target.value)}
-                placeholder="Or paste verified receipt URL (https://...)"
-                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-              />
-              {proofUrl.trim() && (
-                <div className="flex items-center justify-between text-[11px] text-emerald-800">
-                  <span className="inline-flex items-center gap-1 truncate">
-                    <FileCheck2 className="h-3.5 w-3.5 text-emerald-600" />
-                    {proofFileName || "Proof attached"}
-                  </span>
-                  <a
-                    href={proofUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-0.5 font-semibold text-[#1a365d] hover:underline"
-                  >
-                    View <ExternalLink className="h-3 w-3" />
-                  </a>
-                </div>
-              )}
-            </div>
-
-            {permissions.canVerifyCosPayments && paymentStatus === "Paid" && (
-              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900">
-                <input
-                  type="checkbox"
-                  checked={verificationConfirmed}
-                  onChange={(e) => setVerificationConfirmed(e.target.checked)}
-                  className="h-4 w-4 rounded border-emerald-400 text-emerald-700"
-                />
-                <span>
-                  I confirm that payment confirmation / proof has been verified before marking Paid.
-                </span>
-              </label>
-            )}
-
-            {permissions.canVerifyCosPayments && paymentStatus === "Failed" && (
+            {paymentStatus === "Failed" && (
               <input
                 value={rejectionReason}
                 onChange={(e) => setRejectionReason(e.target.value)}
-                placeholder="Rejection / failure reason (min 3 characters) *"
+                placeholder="Failure reason (min 3 characters) *"
                 className="w-full rounded-lg border border-rose-300 bg-white px-3 py-2 text-xs"
               />
             )}
@@ -1655,7 +1447,7 @@ export function CosView() {
             </button>
             <button
               type="submit"
-              disabled={saving || uploadingProof}
+              disabled={saving}
               className="rounded-xl bg-[#1a365d] px-5 py-2 text-xs font-semibold text-white hover:bg-[#13294b]"
             >
               {saving
@@ -1663,7 +1455,7 @@ export function CosView() {
                 : editingCos
                   ? "Save CoS"
                   : paymentStatus === "Paid"
-                    ? `Verify & Issue CoS (${formatCurrencyGbp(dynamicFeeResult.totalPayableGbp)})`
+                    ? `Issue CoS (${formatCurrencyGbp(dynamicFeeResult.totalPayableGbp)} Paid)`
                     : "Create CoS"}
             </button>
           </div>
@@ -1691,7 +1483,7 @@ export function CosView() {
                     dot={false}
                   />
                   <StatusBadge
-                    label={`Payment: ${pay.paymentStatus}`}
+                    label={`Payment: ${formatPaymentStatusLabel(pay.paymentStatus)}`}
                     tone={
                       pay.paymentStatus === "Paid"
                         ? "emerald"
@@ -1735,9 +1527,9 @@ export function CosView() {
                     <span className="font-mono font-semibold text-slate-800">{viewCos.socCode}</span>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Salary</span>
+                    <span className="text-slate-500">CoS Fees</span>
                     <span className="font-semibold text-slate-800 tabular-nums">
-                      {formatCurrencyGbp(viewCos.salaryGbp)}/yr
+                      {formatCurrencyGbp(viewCos.salaryGbp)}
                     </span>
                   </div>
                   <div className="flex justify-between gap-2">
@@ -1787,14 +1579,6 @@ export function CosView() {
                         {formatCurrencyGbp(pay.outstandingBalanceGbp)}
                       </span>
                     </div>
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-500">Proof Verification</span>
-                      <StatusBadge
-                        label={pay.proofStatus}
-                        dot={false}
-                        className="px-2 py-0 text-[10px]"
-                      />
-                    </div>
                     {pay.rejectionReason && (
                       <div className="rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800">
                         Rejection Reason: {pay.rejectionReason}
@@ -1832,7 +1616,7 @@ export function CosView() {
                     <Receipt className="h-3.5 w-3.5" />
                     {pay.paymentStatus === "Paid"
                       ? "View Fee Receipt"
-                      : "Manage Payment & Proof"}
+                      : "Manage Fees & Payment"}
                   </button>
                   {permissions.canManageCos && (
                     <button
@@ -1848,7 +1632,7 @@ export function CosView() {
                       Edit CoS
                     </button>
                   )}
-                  {permissions.canManageUsers && (
+                  {permissions.canManageCos && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1959,8 +1743,47 @@ export function CosView() {
         onConfirm={confirmDelete}
         busy={deleting}
         title={`Delete CoS · ${deleteTarget?.cosNumber || ""}`}
-        description={`Deleting CoS ${deleteTarget?.cosNumber || ""} will remove this Certificate of Sponsorship and unlink it from any associated worker.`}
+        description={`Deleting CoS ${deleteTarget?.cosNumber || ""} will move this Certificate of Sponsorship to Recently Deleted and unlink it from any associated worker.`}
+        doubleConfirmNote="Confirm one more time to move this CoS record to Recently Deleted. You can click Undo right after deleting."
         confirmLabel="Delete CoS"
+      />
+
+      <DeletedArchiveModal
+        open={archiveOpen}
+        onClose={() => setArchiveOpen(false)}
+        title={`Recently Deleted CoS (${archivedCosAllocations.length})`}
+        emptyLabel="No deleted CoS records waiting to be restored."
+        items={archivedCosAllocations.map((c) => ({
+          id: c.id,
+          title: `${c.cosNumber} (${c.cosType})`,
+          subtitle: `${c.jobTitle} · Previously ${c.archivedPreviousStatus || "Available"}${c.archivedWorkerName ? ` · Worker: ${c.archivedWorkerName}` : ""}`,
+          deletedAt: c.archivedAt,
+        }))}
+        canPermanentDelete={permissions.canManageSettings}
+        onRestore={async (item) => {
+          if (!actor) {
+            pushToast("error", permissionError || syncError || "Account sync required.");
+            return;
+          }
+          try {
+            const res = await restoreCosAllocation(item.id, actor);
+            pushToast("success", `Restored CoS ${res.cosNumber}.`);
+          } catch (err) {
+            pushToast("error", getFriendlyErrorMessage(err, "Unable to restore CoS."));
+          }
+        }}
+        onPermanentDelete={async (item) => {
+          if (!actor) {
+            pushToast("error", permissionError || syncError || "Account sync required.");
+            return;
+          }
+          try {
+            await permanentlyDeleteRecord("cosAllocations", item.id, item.title, actor);
+            pushToast("success", `Permanently deleted ${item.title}.`);
+          } catch (err) {
+            pushToast("error", getFriendlyErrorMessage(err, "Permanent delete failed."));
+          }
+        }}
       />
 
       <ToastStack

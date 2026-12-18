@@ -72,7 +72,7 @@ export function CosPaymentConfigPanel({ onToast }: CosPaymentConfigPanelProps) {
   const [methodInstructions, setMethodInstructions] = useState("");
   const [methodAccount, setMethodAccount] = useState("");
   const [methodPrefix, setMethodPrefix] = useState("PAY");
-  const [methodRequiresProof, setMethodRequiresProof] = useState(true);
+  const [methodRequiresProof, setMethodRequiresProof] = useState(false);
   const [methodActive, setMethodActive] = useState(true);
   const [methodErr, setMethodErr] = useState<string | null>(null);
 
@@ -200,7 +200,7 @@ export function CosPaymentConfigPanel({ onToast }: CosPaymentConfigPanelProps) {
     setMethodInstructions("");
     setMethodAccount("");
     setMethodPrefix("PAY");
-    setMethodRequiresProof(true);
+    setMethodRequiresProof(false);
     setMethodActive(true);
     setMethodModalOpen(true);
   };
@@ -286,8 +286,9 @@ export function CosPaymentConfigPanel({ onToast }: CosPaymentConfigPanelProps) {
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
                 All CoS application fees and manual payment options are admin-configured.
-                Payments remain <strong>Pending</strong> until an Administrator verifies
-                funds or proof of payment.
+                Payment statuses can be switched manually between{" "}
+                <strong>Unpaid (Pending)</strong> and <strong>Paid</strong> via the status
+                dropdown without uploading receipts.
               </p>
             </div>
           </div>
@@ -329,10 +330,10 @@ export function CosPaymentConfigPanel({ onToast }: CosPaymentConfigPanelProps) {
             />
             <span>
               <strong className="block text-slate-900">
-                Require Admin Confirmation Before Marking Paid
+                Confirm Before Finalising Paid Status
               </strong>
               <span className="text-[11px] text-slate-500">
-                Prevents unverified submissions or proof uploads from auto-settling as Paid.
+                Tracks officer verification metadata whenever a payment status is set to Paid.
               </span>
             </span>
           </label>
@@ -548,7 +549,7 @@ export function CosPaymentConfigPanel({ onToast }: CosPaymentConfigPanelProps) {
             </h3>
             <p className="text-xs text-slate-500">
               Manage Bank Transfer, Card Payment, and custom settlement methods shown during CoS
-              fee submission, including instructions and proof requirements.
+              fee selection and manual Paid / Unpaid status updates.
             </p>
           </div>
           {permissions.canManageSettings && (
@@ -603,12 +604,12 @@ export function CosPaymentConfigPanel({ onToast }: CosPaymentConfigPanelProps) {
                 <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700">
                   <CheckCircle2
                     className={`h-3.5 w-3.5 ${
-                      method.requiresProof ? "text-amber-600" : "text-slate-400"
+                      method.requiresProof ? "text-amber-600" : "text-emerald-600"
                     }`}
                   />
                   {method.requiresProof
-                    ? "Receipt / Proof of payment required"
-                    : "Proof upload optional"}
+                    ? "Receipt / Proof of payment noted"
+                    : "Manual Paid / Unpaid dropdown (no upload needed)"}
                 </div>
               </div>
 
@@ -905,7 +906,7 @@ export function CosPaymentConfigPanel({ onToast }: CosPaymentConfigPanelProps) {
             ? `Edit Payment Method · ${editingMethod.name}`
             : "Add Payment Method"
         }
-        subtitle="Define manual settlement instructions, reference format, and proof upload requirement"
+        subtitle="Define manual settlement instructions and reference prefix for CoS fee tracking"
       >
         <form onSubmit={handleSaveMethod} className="space-y-4 text-xs">
           {methodErr && (
@@ -984,7 +985,7 @@ export function CosPaymentConfigPanel({ onToast }: CosPaymentConfigPanelProps) {
                 onChange={(e) => setMethodRequiresProof(e.target.checked)}
                 className="h-4 w-4 rounded border-slate-300 text-[#1a365d]"
               />
-              Require Payment Receipt / Proof Upload
+              Mark Proof Reference Advisable (Optional)
             </label>
             <label className="inline-flex cursor-pointer items-center gap-2 text-slate-700">
               <input

@@ -230,7 +230,7 @@ export const cosPaymentSubmissionSchema = z.object({
 
 export const cosVerificationDecisionSchema = z
   .object({
-    decision: z.enum(["Paid", "Failed", "Refunded"]),
+    decision: z.enum(["Pending", "Paid", "Failed", "Refunded"]),
     verificationConfirmed: z.boolean(),
     verificationNote: z.string().trim().max(500).default(""),
     rejectionReason: z.string().trim().max(500).default(""),

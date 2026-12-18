@@ -123,6 +123,19 @@ export const SOC_CODES = [
 
 export const EXPIRY_THRESHOLDS = [90, 60, 30, 7] as const;
 
+export const STANDARD_WORKER_SALARY_GBP = 1035;
+
+export function isLegacyTestWorker(w: {
+  employeeCode?: string;
+  email?: string;
+  fullName?: string;
+}): boolean {
+  const code = (w.employeeCode || "").trim().toUpperCase();
+  const email = (w.email || "").trim().toLowerCase();
+  const name = (w.fullName || "").trim().toLowerCase();
+  return code === "SP-UK-272" || email === "kalj@gmail.com" || name === "alkfjdl;";
+}
+
 export const CORE_EXPANSION_RECORDS = [
   {
     employeeCode: "SP-UK-101",
@@ -145,7 +158,7 @@ export const CORE_EXPANSION_RECORDS = [
     cosExpiryDate: "2027-02-05",
     jobTitle: "Senior Manager",
     socCode: "1133",
-    salaryGbp: 48500,
+    salaryGbp: STANDARD_WORKER_SALARY_GBP,
     branch: "London HQ (Wimbledon)",
     department: "Import & Export Operations",
     notes: "Expansion Worker (Global Business Mobility) · Assigned On 07 November 2026.",
@@ -171,7 +184,7 @@ export const CORE_EXPANSION_RECORDS = [
     cosExpiryDate: "2027-02-28",
     jobTitle: "Director",
     socCode: "1133",
-    salaryGbp: 56000,
+    salaryGbp: STANDARD_WORKER_SALARY_GBP,
     branch: "London HQ (Wimbledon)",
     department: "Import & Export Operations",
     notes: "Expansion Worker (Global Business Mobility) · Assigned On 30 November 2026.",
@@ -197,7 +210,7 @@ export const CORE_EXPANSION_RECORDS = [
     cosExpiryDate: "2027-02-28",
     jobTitle: "Senior Manager",
     socCode: "1161",
-    salaryGbp: 48500,
+    salaryGbp: STANDARD_WORKER_SALARY_GBP,
     branch: "London City Office",
     department: "Import & Export Operations",
     notes: "Expansion Worker (Global Business Mobility) · Assigned On 30 November 2026.",
@@ -337,7 +350,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
     canUploadDocuments: true,
     canDeleteDocuments: true,
     canManageCos: true,
-    canVerifyCosPayments: false,
+    canVerifyCosPayments: true,
     canAdjustQuota: true,
     canCreateApplications: true,
     canApproveApplications: true,
@@ -350,15 +363,15 @@ export const ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
   Staff: {
     canViewAll: true,
     canCreateEditWorkers: true,
-    canDeleteWorkers: false,
+    canDeleteWorkers: true,
     canUploadDocuments: true,
-    canDeleteDocuments: false,
-    canManageCos: false,
-    canVerifyCosPayments: false,
+    canDeleteDocuments: true,
+    canManageCos: true,
+    canVerifyCosPayments: true,
     canAdjustQuota: false,
     canCreateApplications: true,
     canApproveApplications: false,
-    canDispatchAlerts: false,
+    canDispatchAlerts: true,
     canExportReports: true,
     canManageSettings: false,
     canManageUsers: false,

@@ -46,6 +46,7 @@ export interface Worker {
   jobTitle: string;
   socCode: string;
   salaryGbp: number;
+  salaryStandardized1035?: boolean;
   branch: string;
   department: string;
   rightToWorkVerified: boolean;
@@ -54,6 +55,12 @@ export interface Worker {
   createdBy: string;
   updatedBy?: string;
   updatedByName?: string;
+  archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
+  archivedCosNumber?: string;
+  archivedCosId?: string;
+  zahoorRestored20261217?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -84,6 +91,9 @@ export interface WorkerDocument {
   uploadedByName: string;
   uploadedAt: string;
   notes: string;
+  archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
 }
 
 export type CosType = "Defined" | "Undefined";
@@ -216,6 +226,7 @@ export interface CosAllocation {
   jobTitle: string;
   socCode: string;
   salaryGbp: number;
+  salaryStandardized1035?: boolean;
   branch: string;
   issueDate: string;
   expiryDate: string;
@@ -259,6 +270,12 @@ export interface CosAllocation {
   paidAt?: string;
   paidBy?: string;
   paidByName?: string;
+  archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
+  archivedPreviousStatus?: CosStatus;
+  archivedWorkerId?: string;
+  archivedWorkerName?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -311,6 +328,10 @@ export interface ApplicationRecord {
   stageHistory: StageEvent[];
   createdBy: string;
   updatedBy?: string;
+  archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
+  archivedPreviousStatus?: ApplicationStage;
   createdAt: string;
   updatedAt: string;
 }
@@ -348,6 +369,7 @@ export type AuditAction =
   | "CREATE"
   | "UPDATE"
   | "DELETE"
+  | "RESTORE"
   | "APPROVE"
   | "REJECT"
   | "UPLOAD"

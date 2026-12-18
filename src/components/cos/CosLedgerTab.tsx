@@ -3,8 +3,6 @@
 import { useMemo, useState } from "react";
 import {
   Download,
-  ExternalLink,
-  FileCheck2,
   Filter,
   Receipt,
   RotateCcw,
@@ -15,9 +13,10 @@ import { useData } from "@/context/DataContext";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Pagination } from "@/components/ui/Pagination";
 import { SortHeader } from "@/components/ui/SortHeader";
+import { QuickPaymentActionMenu } from "@/components/cos/QuickPaymentActionMenu";
 import {
   COS_PAYMENT_STATUSES,
-  PROOF_VERIFICATION_STATUSES,
+  formatPaymentStatusLabel,
   normalizeCosPaymentConfig,
   resolveCosPayment,
   summarizeCosTransactions,
@@ -53,7 +52,6 @@ export function CosLedgerTab({ onSelectCos, onToast }: CosLedgerTabProps) {
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
-  const [proofFilter, setProofFilter] = useState("All");
   const [sortField, setSortField] = useState("submittedAt");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(1);
@@ -144,7 +142,6 @@ export function CosLedgerTab({ onSelectCos, onToast }: CosLedgerTabProps) {
           if (!hay.includes(q)) return false;
         }
         if (statusFilter !== "All" && tx.paymentStatus !== statusFilter) return false;
-        if (proofFilter !== "All" && tx.proofStatus !== proofFilter) return false;
         return true;
       })
       .sort((a, b) => {
@@ -163,7 +160,7 @@ export function CosLedgerTab({ onSelectCos, onToast }: CosLedgerTabProps) {
             return (a.submittedAt || "").localeCompare(b.submittedAt || "") * dir;
         }
       });
-  }, [mergedTransactions, search, globalSearch, statusFilter, proofFilter, sortField, sortDir]);
+  }, [mergedTransactions, search, globalSearch, statusFilter, sortField, sortDir]);
 
   const paginated = useMemo(() => {
     const start = (page - 1) * pageSize;
@@ -251,10 +248,9 @@ export function CosLedgerTab({ onSelectCos, onToast }: CosLedgerTabProps) {
       "Payable (GBP)",
       "Paid (GBP)",
       "Balance (GBP)",
-      "Proof Status",
       "Payment Status",
       "Submitted At",
-      "Verified By",
+      "Updated By",
     ];
     const escape = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const rows = filtered.map((tx) =>
@@ -267,8 +263,7 @@ export function CosLedgerTab({ onSelectCos, onToast }: CosLedgerTabProps) {
         tx.totalPayableGbp,
         tx.amountPaidGbp,
         tx.outstandingBalanceGbp,
-        tx.proofStatus,
-        tx.paymentStatus,
+        formatPaymentStatusLabel(tx.paymentStatus),
         tx.submittedAt,
         tx.verifiedByName || "",
       ]
@@ -286,8 +281,7 @@ export function CosLedgerTab({ onSelectCos, onToast }: CosLedgerTabProps) {
     onToast("success", "Payment ledger CSV downloaded.");
   };
 
-  const hasFilters =
-    Boolean(search) || statusFilter !== "All" || proofFilter !== "All";
+  const hasFilters = Boolean(search) || statusFilter !== "All";
 
   return (
     <div className="space-y-4">
@@ -319,13 +313,13 @@ export function CosLedgerTab({ onSelectCos, onToast }: CosLedgerTabProps) {
 
         <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-4 shadow-xs">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-800">
-            Pending Proof Review
+            Unpaid / Pending Count
           </div>
           <div className="mt-1 text-2xl font-bold text-sky-900 tabular-nums">
-            {summary.pendingVerificationCount}
+            {summary.pendingCount}
           </div>
           <div className="mt-0.5 text-[11px] text-sky-700">
-            Submitted receipts awaiting Admin approval
+            Selectable manually via dropdown
           </div>
         </div>
 
@@ -356,7 +350,6 @@ export function CosLedgerTab({ onSelectCos, onToast }: CosLedgerTabProps) {
                 onClick={() => {
                   setSearch("");
                   setStatusFilter("All");
-                  setProofFilter("All");
                   setPage(1);
                 }}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700 hover:underline"
@@ -376,7 +369,7 @@ export function CosLedgerTab({ onSelectCos, onToast }: CosLedgerTabProps) {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <input
             type="search"
             value={search}
@@ -398,22 +391,7 @@ export function CosLedgerTab({ onSelectCos, onToast }: CosLedgerTabProps) {
             <option value="All">All Payment Statuses</option>
             {COS_PAYMENT_STATUSES.map((st) => (
               <option key={st} value={st}>
-                Payment: {st}
-              </option>
-            ))}
-          </select>
-          <select
-            value={proofFilter}
-            onChange={(e) => {
-              setProofFilter(e.target.value);
-              setPage(1);
-            }}
-            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
-          >
-            <option value="All">All Proof Review States</option>
-            {PROOF_VERIFICATION_STATUSES.map((ps) => (
-              <option key={ps} value={ps}>
-                Proof: {ps}
+                {formatPaymentStatusLabel(st)}
               </option>
             ))}
           </select>
@@ -464,9 +442,6 @@ export function CosLedgerTab({ onSelectCos, onToast }: CosLedgerTabProps) {
                         sortDir={sortDir}
                         onSort={handleSort}
                       />
-                    </th>
-                    <th className="px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                      Proof Review
                     </th>
                     <th className="px-4 py-3">
                       <SortHeader
@@ -533,28 +508,7 @@ export function CosLedgerTab({ onSelectCos, onToast }: CosLedgerTabProps) {
                         </div>
                       </td>
                       <td className="px-4 py-3.5">
-                        <div className="flex items-center gap-1.5">
-                          <StatusBadge
-                            label={tx.proofStatus}
-                            dot={false}
-                            className="px-2 py-0 text-[10px]"
-                          />
-                          {tx.proofUrl && (
-                            <a
-                              href={tx.proofUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title="Open uploaded proof"
-                              className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#1a365d] hover:underline"
-                            >
-                              <FileCheck2 className="h-3.5 w-3.5 text-emerald-600" />
-                              <ExternalLink className="h-3 w-3" />
-                            </a>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <StatusBadge label={tx.paymentStatus} />
+                        <StatusBadge label={formatPaymentStatusLabel(tx.paymentStatus)} />
                       </td>
                       <td className="px-4 py-3.5 text-[11px] text-slate-500 tabular-nums">
                         <div>{formatDateTime(tx.submittedAt)}</div>
@@ -566,22 +520,28 @@ export function CosLedgerTab({ onSelectCos, onToast }: CosLedgerTabProps) {
                       </td>
                       <td className="px-4 py-3.5 text-right">
                         <div className="flex justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openLinkedCos(tx)}
-                            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${
-                              permissions.canVerifyCosPayments &&
-                              tx.paymentStatus === "Pending"
-                                ? "bg-emerald-700 text-white hover:bg-emerald-800"
-                                : "border border-slate-200 bg-white text-[#1a365d] hover:bg-slate-50"
-                            }`}
-                          >
-                            <ShieldCheck className="h-3 w-3" />
-                            {permissions.canVerifyCosPayments &&
-                            tx.paymentStatus === "Pending"
-                              ? "Verify"
-                              : "Details"}
-                          </button>
+                          {(() => {
+                            const linked =
+                              cosAllocations.find((c) => c.id === tx.cosId) ||
+                              cosAllocations.find((c) => c.cosNumber === tx.cosNumber);
+                            return linked ? (
+                              <QuickPaymentActionMenu
+                                cos={linked}
+                                transactionId={tx.id}
+                                onOpenModal={onSelectCos}
+                                onToast={onToast}
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => openLinkedCos(tx)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1a365d] hover:bg-slate-50 whitespace-nowrap"
+                              >
+                                <ShieldCheck className="h-3 w-3" />
+                                Details
+                              </button>
+                            );
+                          })()}
                           <button
                             type="button"
                             onClick={() => void handleDownloadTxReceipt(tx)}
@@ -611,7 +571,7 @@ export function CosLedgerTab({ onSelectCos, onToast }: CosLedgerTabProps) {
                         {tx.workerName || "Unassigned"} · {tx.paymentMethodName}
                       </div>
                     </div>
-                    <StatusBadge label={tx.paymentStatus} />
+                    <StatusBadge label={formatPaymentStatusLabel(tx.paymentStatus)} />
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 text-[11px] tabular-nums">
                     <div>
@@ -622,24 +582,33 @@ export function CosLedgerTab({ onSelectCos, onToast }: CosLedgerTabProps) {
                         </span>
                       )}
                     </div>
-                    <StatusBadge
-                      label={`Proof: ${tx.proofStatus}`}
-                      dot={false}
-                      className="px-2 py-0 text-[10px]"
-                    />
                   </div>
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openLinkedCos(tx)}
-                      className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-[#1a365d] px-3 text-xs font-semibold text-white"
-                    >
-                      <ShieldCheck className="h-3.5 w-3.5 text-[#d4af37]" />
-                      {permissions.canVerifyCosPayments &&
-                      tx.paymentStatus === "Pending"
-                        ? "Verify / Review"
-                        : "View Payment"}
-                    </button>
+                    {(() => {
+                      const linked =
+                        cosAllocations.find((c) => c.id === tx.cosId) ||
+                        cosAllocations.find((c) => c.cosNumber === tx.cosNumber);
+                      return linked ? (
+                        <div className="flex-1">
+                          <QuickPaymentActionMenu
+                            cos={linked}
+                            transactionId={tx.id}
+                            onOpenModal={onSelectCos}
+                            onToast={onToast}
+                            fullWidthMobile
+                          />
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openLinkedCos(tx)}
+                          className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-[#1a365d] px-3 text-xs font-semibold text-white"
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5 text-[#d4af37]" />
+                          View Payment
+                        </button>
+                      );
+                    })()}
                     <button
                       type="button"
                       onClick={() => void handleDownloadTxReceipt(tx)}

@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   CheckCircle2,
   CloudUpload,
+  Edit3,
   ExternalLink,
   FileText,
   Mail,
@@ -12,14 +13,17 @@ import {
   Trash2,
   UserCheck,
 } from "lucide-react";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/Badge";
+import type { ToastAction } from "@/components/ui/Toast";
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
 import { DOCUMENT_TYPES } from "@/lib/constants";
 import { uploadToCloudinary, validateDocumentFile } from "@/lib/cloudinary/client";
 import {
   deleteWorkerDocument,
+  restoreWorkerDocument,
   saveAlertLog,
   saveWorkerDocument,
   updateWorker,
@@ -39,13 +43,17 @@ import type { DocumentType, Worker, WorkerDocument } from "@/types";
 interface WorkerProfileDrawerProps {
   worker: Worker | null;
   onClose: () => void;
-  onToast: (type: "success" | "error", text: string) => void;
+  onToast: (type: "success" | "error", text: string, action?: ToastAction) => void;
+  onEditWorker?: (worker: Worker) => void;
+  onDeleteWorker?: (worker: Worker) => void;
 }
 
 export function WorkerProfileDrawer({
   worker,
   onClose,
   onToast,
+  onEditWorker,
+  onDeleteWorker,
 }: WorkerProfileDrawerProps) {
   const { actor, permissions, permissionError, getIdToken } = useAuth();
   const { documents, applications, alerts, integrationSettings, orgSettings, syncError } = useData();
@@ -57,6 +65,8 @@ export function WorkerProfileDrawer({
   const [uploading, setUploading] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
   const [previewDoc, setPreviewDoc] = useState<WorkerDocument | null>(null);
+  const [deleteDocTarget, setDeleteDocTarget] = useState<WorkerDocument | null>(null);
+  const [deletingDoc, setDeletingDoc] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
 
   if (!worker) return null;
@@ -145,7 +155,7 @@ export function WorkerProfileDrawer({
     }
   };
 
-  const handleDeleteDoc = async (d: WorkerDocument) => {
+  const confirmDeleteDoc = async () => {
     if (!actor) {
       onToast(
         "error",
@@ -153,12 +163,28 @@ export function WorkerProfileDrawer({
       );
       return;
     }
-    if (!permissions.canDeleteDocuments) return;
+    if (!permissions.canDeleteDocuments || !deleteDocTarget) return;
+    const target = deleteDocTarget;
+    const label = `${target.docType} (${target.fileName})`;
+    setDeletingDoc(true);
     try {
-      await deleteWorkerDocument(d.id, `${d.docType} (${d.fileName})`, actor);
-      onToast("success", "Document deleted from vault.");
+      await deleteWorkerDocument(target.id, label, actor);
+      setDeleteDocTarget(null);
+      onToast("success", `Deleted ${target.fileName}.`, {
+        label: "Undo",
+        onClick: async () => {
+          try {
+            await restoreWorkerDocument(target.id, label, actor);
+            onToast("success", `Restored ${target.fileName}.`);
+          } catch (err) {
+            onToast("error", getFriendlyErrorMessage(err, "Unable to restore document."));
+          }
+        },
+      });
     } catch (err) {
       onToast("error", getFriendlyErrorMessage(err, "Unable to delete document."));
+    } finally {
+      setDeletingDoc(false);
     }
   };
 
@@ -297,6 +323,26 @@ export function WorkerProfileDrawer({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {permissions.canCreateEditWorkers && onEditWorker && (
+              <button
+                type="button"
+                onClick={() => onEditWorker(worker)}
+                className="inline-flex items-center justify-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                <Edit3 className="h-3.5 w-3.5 text-[#1a365d]" />
+                Edit Worker
+              </button>
+            )}
+            {permissions.canDeleteWorkers && onDeleteWorker && (
+              <button
+                type="button"
+                onClick={() => onDeleteWorker(worker)}
+                className="inline-flex items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete
+              </button>
+            )}
             {permissions.canManageCos && (
               <Link
                 href={`/cos?action=new&workerId=${worker.id}`}
@@ -364,7 +410,7 @@ export function WorkerProfileDrawer({
               ["Visa Issue / Expiry", `${formatDate(worker.visaIssueDate)} → ${formatDate(worker.visaExpiry)}`],
               ["Assigned CoS", worker.cosNumber || "Not assigned"],
               ["Department", worker.department],
-              ["Annual Salary", formatCurrencyGbp(worker.salaryGbp)],
+              ["CoS Fees", formatCurrencyGbp(worker.salaryGbp)],
             ].map(([k, v]) => (
               <div
                 key={k}
@@ -552,9 +598,10 @@ export function WorkerProfileDrawer({
                       {permissions.canDeleteDocuments && (
                         <button
                           type="button"
-                          onClick={() => void handleDeleteDoc(d)}
+                          onClick={() => setDeleteDocTarget(d)}
                           className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                           title="Delete document"
+                          aria-label={`Delete document ${d.fileName}`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -674,6 +721,16 @@ export function WorkerProfileDrawer({
           </div>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteDocTarget)}
+        onClose={() => setDeleteDocTarget(null)}
+        onConfirm={confirmDeleteDoc}
+        busy={deletingDoc}
+        title={`Delete Document · ${deleteDocTarget?.fileName || ""}`}
+        description={`Removing "${deleteDocTarget?.fileName || ""}" (${deleteDocTarget?.docType || ""}) from ${worker.fullName}'s vault moves it to Recently Deleted. You can click Undo right after deleting.`}
+        confirmLabel="Delete Document"
+      />
     </>
   );
 }

@@ -60,12 +60,24 @@ export function StatusBadge({
 export function inferTone(status: string): BadgeTone {
   const s = status.toLowerCase();
   if (
+    s.includes("unpaid") ||
+    s.includes("expiring") ||
+    s.includes("review") ||
+    s.includes("pending") ||
+    s.includes("30d") ||
+    s.includes("60d") ||
+    s.includes("priority")
+  ) {
+    return "amber";
+  }
+  if (
     s.includes("active") ||
     s.includes("approved") ||
+    s.includes("restore") ||
     s.includes("used") ||
     s.includes("verified") ||
     s.includes("sent") ||
-    s.includes("paid") ||
+    (s.includes("paid") && !s.includes("unpaid")) ||
     s.includes("safe")
   ) {
     return "emerald";
@@ -79,16 +91,6 @@ export function inferTone(status: string): BadgeTone {
     s.includes("critical")
   ) {
     return "rose";
-  }
-  if (
-    s.includes("expiring") ||
-    s.includes("review") ||
-    s.includes("pending") ||
-    s.includes("30d") ||
-    s.includes("60d") ||
-    s.includes("priority")
-  ) {
-    return "amber";
   }
   if (
     s.includes("assigned") ||

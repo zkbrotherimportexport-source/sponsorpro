@@ -7,7 +7,9 @@ import {
   COS_FEE_GBM_GBP,
   COS_FEE_TEMP_GBP,
   COS_PRIORITY_FEE_GBP,
+  DEFAULT_CONFIGURABLE_PAYMENT_METHODS,
   DEFAULT_COS_PAYMENT_CONFIG,
+  formatPaymentStatusLabel,
   generateCosPaymentReference,
   generateReceiptNumber,
   ISC_RATE_LARGE_GBP,
@@ -175,6 +177,24 @@ test("validatePaymentVerificationGate enforces verified admin confirmation befor
     rejectionReason: "Bank transfer reference mismatch",
   });
   assert.equal(rejectWithReason.ok, true);
+
+  const nonAdminPending = validatePaymentVerificationGate({
+    targetStatus: "Pending",
+    canVerifyPayments: false,
+    verificationConfirmed: false,
+    requiresProof: false,
+    hasProof: false,
+  });
+  assert.equal(nonAdminPending.ok, false);
+
+  const adminPending = validatePaymentVerificationGate({
+    targetStatus: "Pending",
+    canVerifyPayments: true,
+    verificationConfirmed: false,
+    requiresProof: false,
+    hasProof: false,
+  });
+  assert.equal(adminPending.ok, true);
 });
 
 test("computeOutstandingBalance handles Pending, Paid, Failed, and Refunded states", () => {
@@ -316,4 +336,17 @@ test("summarizeCosPayments and summarizeCosTransactions track Pending, Paid, Fai
   ] as CosPaymentTransaction[]);
   assert.equal(txSummary.pendingVerificationCount, 1);
   assert.equal(txSummary.totalOutstandingGbp, 600);
+});
+
+test("DEFAULT_CONFIGURABLE_PAYMENT_METHODS do not force proof uploads and formatPaymentStatusLabel formats statuses", () => {
+  assert.equal(DEFAULT_CONFIGURABLE_PAYMENT_METHODS.length > 0, true);
+  for (const method of DEFAULT_CONFIGURABLE_PAYMENT_METHODS) {
+    assert.equal(method.requiresProof, false);
+  }
+
+  assert.equal(formatPaymentStatusLabel("Pending"), "Unpaid (Pending)");
+  assert.equal(formatPaymentStatusLabel(undefined), "Unpaid (Pending)");
+  assert.equal(formatPaymentStatusLabel("Paid"), "Paid");
+  assert.equal(formatPaymentStatusLabel("Failed"), "Failed");
+  assert.equal(formatPaymentStatusLabel("Refunded"), "Refunded");
 });

@@ -21,6 +21,7 @@ import { exportReportToPdf } from "@/lib/exports/pdf";
 import { writeAuditLog } from "@/lib/firebase/firestore-service";
 import { BRANCHES } from "@/lib/constants";
 import {
+  formatPaymentStatusLabel,
   normalizeCosPaymentConfig,
   resolveCosPayment,
   summarizeCosPayments,
@@ -137,7 +138,7 @@ export function ReportsView() {
             value: String(workers.filter((w) => w.rightToWorkVerified).length),
           },
           {
-            label: "Payroll (GBP)",
+            label: "Total CoS Fees (GBP)",
             value: formatCurrencyGbp(
               workers.reduce((s, w) => s + (w.salaryGbp || 0), 0)
             ),
@@ -169,7 +170,9 @@ export function ReportsView() {
               formatCurrencyGbp(c.salaryGbp),
               formatCurrencyGbp(pay.totalAmountGbp),
               formatCurrencyGbp(pay.outstandingBalanceGbp),
-              pay.paymentStatus,
+              pay.paymentStatus === "Pending"
+                ? "Unpaid (Pending)"
+                : pay.paymentStatus,
               formatDate(c.issueDate),
               formatDate(c.expiryDate),
               c.status,
@@ -188,7 +191,7 @@ export function ReportsView() {
           "Worker",
           "Job Role (SOC)",
           "Branch",
-          "Salary",
+          "CoS Fees",
           "Fee Total",
           "Balance",
           "Payment",
@@ -279,18 +282,18 @@ export function ReportsView() {
           formatCurrencyGbp(tx.totalPayableGbp),
           formatCurrencyGbp(tx.amountPaidGbp),
           formatCurrencyGbp(tx.outstandingBalanceGbp),
-          tx.proofStatus,
+          tx.payerName || "Compliance Officer",
           tx.verifiedByName || "Pending",
           formatDateTime(tx.submittedAt),
-          tx.paymentStatus,
+          formatPaymentStatusLabel(tx.paymentStatus),
         ],
         href: "/cos",
-        actionLabel: "Verify / View",
+        actionLabel: "Update / View",
       }));
 
       return {
-        title: "CoS Fee & Payment Verification Ledger",
-        subtitle: `Manual payment transactions, receipts, verification audit & outstanding balances (${rows.length} records)`,
+        title: "CoS Fee & Payment Status Ledger",
+        subtitle: `Manual payment transactions, receipts & outstanding balances (${rows.length} records)`,
         columns: [
           "Receipt #",
           "CoS #",
@@ -300,8 +303,8 @@ export function ReportsView() {
           "Payable",
           "Paid",
           "Balance",
-          "Proof",
-          "Verifier",
+          "Recorded By",
+          "Updated By",
           "Date",
           "Status",
         ],
@@ -313,8 +316,8 @@ export function ReportsView() {
             value: formatCurrencyGbp(txSummary.totalOutstandingGbp),
           },
           {
-            label: "Pending Review",
-            value: String(txSummary.pendingVerificationCount),
+            label: "Unpaid / Pending",
+            value: String(txSummary.pendingCount),
           },
           {
             label: "Failed / Refunded",

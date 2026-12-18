@@ -153,7 +153,7 @@ export function AlertsView() {
       );
       return;
     }
-    if (!permissions.canManageUsers || !deleteTarget) return;
+    if (!permissions.canDeleteWorkers || !deleteTarget) return;
     setDeletingLog(true);
     try {
       await deleteAlertLog(
@@ -184,7 +184,7 @@ export function AlertsView() {
       );
       return;
     }
-    if (!permissions.canManageUsers) return;
+    if (!permissions.canDeleteWorkers) return;
     if (alertsToClear.length === 0) {
       pushToast("error", "No alert logs match that selection.");
       return;
@@ -661,7 +661,7 @@ export function AlertsView() {
                 Mark All Read
               </button>
             )}
-            {permissions.canManageUsers && alerts.length > 0 && (
+            {permissions.canDeleteWorkers && alerts.length > 0 && (
               <button
                 type="button"
                 onClick={() => {
@@ -798,7 +798,7 @@ export function AlertsView() {
                           ) : (
                             <span className="px-1.5 text-[11px] text-slate-400">Read</span>
                           )}
-                          {permissions.canManageUsers && (
+                          {permissions.canDeleteWorkers && (
                             <button
                               type="button"
                               onClick={() => setDeleteTarget(al)}
@@ -854,7 +854,7 @@ export function AlertsView() {
                         Read
                       </button>
                     )}
-                    {permissions.canManageUsers && (
+                    {permissions.canDeleteWorkers && (
                       <button
                         type="button"
                         onClick={() => setDeleteTarget(al)}
@@ -1161,7 +1161,7 @@ export function AlertsView() {
                     Mark Read
                   </button>
                 )}
-                {permissions.canManageUsers && (
+                {permissions.canDeleteWorkers && (
                   <button
                     type="button"
                     onClick={() => {

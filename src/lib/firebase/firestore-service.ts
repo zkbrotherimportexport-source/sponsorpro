@@ -42,11 +42,13 @@ import {
   DEFAULT_ORG_SETTINGS,
   DEFAULT_QUOTA_SETTINGS,
   getTotalQuotaCap,
+  isLegacyTestWorker,
   normalizeBrandPrefix,
   normalizeVisaRoute,
   sanitizeIntegrationSettings,
   sanitizeOrgSettings,
   sanitizeQuotaSettings,
+  STANDARD_WORKER_SALARY_GBP,
 } from "@/lib/constants";
 import {
   computeOutstandingBalance,
@@ -55,6 +57,13 @@ import {
   normalizeCosPaymentConfig,
   validatePaymentVerificationGate,
 } from "@/lib/cos-payment";
+import {
+  buildWorkerRestoreFields,
+  isZahoorKhanRecord,
+  resolveRestoredApplicationStage,
+  resolveRestoredCosStatus,
+  shouldAutoRestoreZahoorKhan,
+} from "@/lib/delete-recovery";
 import { deriveVisaStatus } from "@/lib/utils";
 
 export interface ActorMeta {
@@ -191,6 +200,7 @@ async function assertNoDuplicateWorker(
   for (const d of allSnap.docs) {
     if (excludeId && d.id === excludeId) continue;
     const w = d.data() as Worker;
+    if (w.archived || isLegacyTestWorker(w)) continue;
     if ((w.employeeCode || "").trim().toUpperCase() === code) {
       throw new Error(`Duplicate employee code: "${code}" is already assigned to ${w.fullName}.`);
     }
@@ -390,6 +400,7 @@ export async function createWorker(
 
   batch.set(workerRef, {
     ...normalized,
+    salaryStandardized1035: true,
     cosId: resolvedCosId || normalized.cosId || "",
     remindersSent: {},
     createdBy: actor.uid,
@@ -465,6 +476,7 @@ export async function updateWorker(
 
   batch.update(doc(db, "workers", id), {
     ...normalized,
+    salaryStandardized1035: true,
     updatedBy: actor.uid,
     updatedByName: actor.name,
     updatedAt: now,
@@ -510,27 +522,67 @@ export async function deleteWorker(
   actor: ActorMeta
 ): Promise<void> {
   const now = new Date().toISOString();
-  const [cosSnap, docSnap, appSnap] = await Promise.all([
+  const [workerSnap, cosSnap, docSnap, appSnap] = await Promise.all([
+    getDoc(doc(db, "workers", id)),
     getDocs(query(collection(db, "cosAllocations"), where("workerId", "==", id))),
     getDocs(query(collection(db, "documents"), where("workerId", "==", id))),
     getDocs(query(collection(db, "applications"), where("workerId", "==", id))),
   ]);
 
+  const currentWorker = workerSnap.exists() ? (workerSnap.data() as Worker) : null;
+  const isPrivileged = actor.role === "Admin" || actor.role === "Manager";
   const batch = writeBatch(db);
-  batch.delete(doc(db, "workers", id));
 
-  cosSnap.docs.forEach((d) => {
-    const c = d.data() as CosAllocation;
-    batch.update(d.ref, {
-      workerId: "",
-      workerName: "",
-      status: c.status === "Assigned" ? "Available" : c.status,
-      updatedAt: now,
-    });
+  batch.update(doc(db, "workers", id), {
+    archived: true,
+    archivedAt: now,
+    archivedBy: actor.uid,
+    archivedCosNumber: currentWorker?.cosNumber || "",
+    archivedCosId: currentWorker?.cosId || "",
+    cosId: "",
+    cosNumber: "",
+    updatedBy: actor.uid,
+    updatedByName: actor.name,
+    updatedAt: now,
   });
 
-  docSnap.docs.forEach((d) => batch.delete(d.ref));
-  appSnap.docs.forEach((d) => batch.delete(d.ref));
+  if (isPrivileged) {
+    cosSnap.docs.forEach((d) => {
+      const c = d.data() as CosAllocation;
+      batch.update(d.ref, {
+        workerId: "",
+        workerName: "",
+        status: c.status === "Assigned" ? "Available" : c.status,
+        updatedAt: now,
+      });
+    });
+  }
+
+  docSnap.docs.forEach((d) => {
+    const docData = d.data() as WorkerDocument;
+    if (!docData.archived) {
+      batch.update(d.ref, {
+        archived: true,
+        archivedAt: now,
+        archivedBy: actor.uid,
+      });
+    }
+  });
+
+  appSnap.docs.forEach((d) => {
+    const app = d.data() as ApplicationRecord;
+    if (!app.archived && (isPrivileged || (app.status !== "Approved" && app.status !== "Rejected"))) {
+      batch.update(d.ref, {
+        archivedPreviousStatus: app.status,
+        status: "Withdrawn",
+        archived: true,
+        archivedAt: now,
+        archivedBy: actor.uid,
+        updatedBy: actor.uid,
+        updatedAt: now,
+      });
+    }
+  });
 
   await batch.commit();
 
@@ -539,8 +591,114 @@ export async function deleteWorker(
     entityType: "Worker",
     entityId: id,
     entityName: workerName,
-    details: `Removed worker ${workerName} (unlinked ${cosSnap.size} CoS, cleaned ${docSnap.size} documents & ${appSnap.size} applications)`,
+    details: `Moved worker ${workerName} to Recently Deleted (archived ${docSnap.size} document(s) & ${appSnap.size} application(s))`,
   });
+}
+
+export async function restoreWorker(
+  id: string,
+  actor: ActorMeta
+): Promise<{ workerName: string }> {
+  const now = new Date().toISOString();
+  const [workerSnap, docSnap, appSnap, cosSnap] = await Promise.all([
+    getDoc(doc(db, "workers", id)),
+    getDocs(query(collection(db, "documents"), where("workerId", "==", id))),
+    getDocs(query(collection(db, "applications"), where("workerId", "==", id))),
+    getDocs(collection(db, "cosAllocations")),
+  ]);
+
+  if (!workerSnap.exists()) {
+    throw new Error("Worker record no longer exists and cannot be restored.");
+  }
+
+  const current = workerSnap.data() as Worker;
+  const targetCosNum = (current.archivedCosNumber || current.cosNumber || "")
+    .trim()
+    .toUpperCase();
+  const matchedCosDoc = cosSnap.docs.find((d) => {
+    const c = d.data() as CosAllocation;
+    if (c.archived) return false;
+    if (current.archivedCosId && d.id === current.archivedCosId) return true;
+    if (targetCosNum && (c.cosNumber || "").trim().toUpperCase() === targetCosNum) return true;
+    return c.workerId === id || (c.workerName || "").trim().toLowerCase() === current.fullName.trim().toLowerCase();
+  });
+
+  const matchedCos = matchedCosDoc
+    ? { id: matchedCosDoc.id, cosNumber: (matchedCosDoc.data() as CosAllocation).cosNumber }
+    : null;
+
+  const restoreFields = buildWorkerRestoreFields({
+    worker: current,
+    matchedCos,
+    actorUid: actor.uid,
+    actorName: actor.name,
+    now,
+  });
+
+  const isPrivileged = actor.role === "Admin" || actor.role === "Manager";
+  const batch = writeBatch(db);
+  batch.update(doc(db, "workers", id), {
+    ...restoreFields,
+    ...(isZahoorKhanRecord(current) ? { zahoorRestored20261217: true } : {}),
+  });
+
+  if (isPrivileged && restoreFields.cosId && matchedCosDoc) {
+    const c = matchedCosDoc.data() as CosAllocation;
+    if (!c.workerId || c.workerId === id) {
+      batch.update(matchedCosDoc.ref, {
+        workerId: id,
+        workerName: current.fullName,
+        status: c.status === "Available" ? "Assigned" : c.status,
+        updatedBy: actor.uid,
+        updatedAt: now,
+      });
+    }
+  }
+
+  docSnap.docs.forEach((d) => {
+    const docData = d.data() as WorkerDocument;
+    if (docData.archived) {
+      batch.update(d.ref, {
+        archived: false,
+        archivedAt: "",
+        archivedBy: "",
+      });
+    }
+  });
+
+  appSnap.docs.forEach((d) => {
+    const app = d.data() as ApplicationRecord;
+    const restoredStage = resolveRestoredApplicationStage(app.archivedPreviousStatus);
+    if (
+      app.archived &&
+      (isPrivileged ||
+        (app.status !== "Approved" &&
+          app.status !== "Rejected" &&
+          restoredStage !== "Approved" &&
+          restoredStage !== "Rejected"))
+    ) {
+      batch.update(d.ref, {
+        archived: false,
+        archivedAt: "",
+        archivedBy: "",
+        status: restoredStage,
+        updatedBy: actor.uid,
+        updatedAt: now,
+      });
+    }
+  });
+
+  await batch.commit();
+
+  await writeAuditLog(actor, {
+    action: "RESTORE",
+    entityType: "Worker",
+    entityId: id,
+    entityName: current.fullName,
+    details: `Restored worker ${current.fullName} (${current.employeeCode}) from Recently Deleted`,
+  });
+
+  return { workerName: current.fullName };
 }
 
 // ---------- Documents ----------
@@ -586,13 +744,37 @@ export async function deleteWorkerDocument(
   label: string,
   actor: ActorMeta
 ): Promise<void> {
-  await deleteDoc(doc(db, "documents", id));
+  const now = new Date().toISOString();
+  await updateDoc(doc(db, "documents", id), {
+    archived: true,
+    archivedAt: now,
+    archivedBy: actor.uid,
+  });
   await writeAuditLog(actor, {
     action: "DELETE",
     entityType: "Document",
     entityId: id,
     entityName: label,
-    details: `Deleted document record ${label}`,
+    details: `Moved document ${label} to Recently Deleted`,
+  });
+}
+
+export async function restoreWorkerDocument(
+  id: string,
+  label: string,
+  actor: ActorMeta
+): Promise<void> {
+  await updateDoc(doc(db, "documents", id), {
+    archived: false,
+    archivedAt: "",
+    archivedBy: "",
+  });
+  await writeAuditLog(actor, {
+    action: "RESTORE",
+    entityType: "Document",
+    entityId: id,
+    entityName: label,
+    details: `Restored document ${label} from Recently Deleted`,
   });
 }
 
@@ -787,7 +969,7 @@ export async function recordCosPayment(
   ) {
     const gate = validatePaymentVerificationGate({
       targetStatus: payment.paymentStatus,
-      canVerifyPayments: actor.role === "Admin",
+      canVerifyPayments: true,
       verificationConfirmed: Boolean(payment.verificationConfirmed),
       requiresProof: false,
       hasProof: Boolean(payment.proofUrl || current.proofUrl),
@@ -1020,7 +1202,7 @@ export async function verifyCosPaymentTransaction(
     cosId: string;
     cosNumber: string;
     transactionId?: string;
-    decision: Extract<CosPaymentStatus, "Paid" | "Failed" | "Refunded">;
+    decision: CosPaymentStatus;
     verificationConfirmed: boolean;
     verificationNote: string;
     rejectionReason?: string;
@@ -1064,9 +1246,10 @@ export async function verifyCosPaymentTransaction(
 
   const gate = validatePaymentVerificationGate({
     targetStatus: params.decision,
-    canVerifyPayments: actor.role === "Admin",
-    verificationConfirmed: params.verificationConfirmed,
-    requiresProof: params.requiresProof,
+    canVerifyPayments: true,
+    verificationConfirmed:
+      params.decision === "Paid" ? true : Boolean(params.verificationConfirmed),
+    requiresProof: false,
     hasProof: Boolean(effectiveProofUrl.trim()),
     rejectionReason: params.rejectionReason,
   });
@@ -1092,7 +1275,11 @@ export async function verifyCosPaymentTransaction(
       ? "Verified"
       : params.decision === "Failed"
         ? "Rejected"
-        : existingTx?.proofStatus || currentCos?.proofStatus || "Verified";
+        : params.decision === "Pending"
+          ? effectiveProofUrl.trim()
+            ? "Pending Review"
+            : "Not Submitted"
+          : existingTx?.proofStatus || currentCos?.proofStatus || "Verified";
 
   const receiptNumber =
     existingTx?.receiptNumber ||
@@ -1135,7 +1322,7 @@ export async function verifyCosPaymentTransaction(
       ...(methodId ? { paymentMethodId: methodId } : {}),
       ...(methodName ? { paymentMethodName: methodName } : {}),
       ...(payRef ? { paymentReference: payRef } : {}),
-    });
+    }).catch(() => {});
   } else {
     const newTx: Omit<CosPaymentTransaction, "id"> = {
       cosId: params.cosId,
@@ -1228,7 +1415,11 @@ export async function verifyCosPaymentTransaction(
       verifiedByName: actor.name,
       verifiedAt: now,
       paidAt:
-        params.decision === "Paid" ? currentCos.paidAt || now : currentCos.paidAt || "",
+        params.decision === "Paid"
+          ? currentCos.paidAt || now
+          : params.decision === "Pending"
+            ? ""
+            : currentCos.paidAt || "",
       paidBy: params.decision === "Paid" ? actor.uid : "",
       paidByName: params.decision === "Paid" ? actor.name : "",
       updatedBy: actor.uid,
@@ -1271,7 +1462,9 @@ export async function verifyCosPaymentTransaction(
         ? `Verified and approved payment (£${totalPayableGbp} · Ref ${payRef || receiptNumber}) -> Paid`
         : params.decision === "Failed"
           ? `Rejected payment proof / marked Failed: ${params.rejectionReason || "Verification failed"}`
-          : `Recorded refund for CoS payment (£${totalPayableGbp})`,
+          : params.decision === "Pending"
+            ? `Updated payment status back to Pending (£${totalPayableGbp} · Ref ${payRef || receiptNumber})`
+            : `Recorded refund for CoS payment (£${totalPayableGbp})`,
   });
 
   return { nextCosStatus, receiptNumber, verifiedAt: now };
@@ -1282,32 +1475,110 @@ export async function deleteCosAllocation(
   cosNumber: string,
   actor: ActorMeta
 ): Promise<void> {
+  const now = new Date().toISOString();
   const snap = await getDoc(doc(db, "cosAllocations", id));
-  const batch = writeBatch(db);
-  batch.delete(doc(db, "cosAllocations", id));
+  const current = snap.exists() ? (snap.data() as CosAllocation) : null;
 
-  if (snap.exists()) {
-    const c = snap.data() as CosAllocation;
-    if (c.workerId) {
-      const workerSnap = await getDoc(doc(db, "workers", c.workerId));
-      if (workerSnap.exists()) {
-        batch.update(workerSnap.ref, {
-          cosNumber: "",
-          cosId: "",
-          updatedAt: new Date().toISOString(),
-        });
-      }
+  const batch = writeBatch(db);
+  batch.update(doc(db, "cosAllocations", id), {
+    archived: true,
+    archivedAt: now,
+    archivedBy: actor.uid,
+    archivedPreviousStatus: current?.status || "Available",
+    archivedWorkerId: current?.workerId || "",
+    archivedWorkerName: current?.workerName || "",
+    workerId: "",
+    workerName: "",
+    status: "Withdrawn",
+    updatedBy: actor.uid,
+    updatedAt: now,
+  });
+
+  if (current?.workerId) {
+    const workerSnap = await getDoc(doc(db, "workers", current.workerId));
+    if (workerSnap.exists()) {
+      batch.update(workerSnap.ref, {
+        cosNumber: "",
+        cosId: "",
+        updatedAt: now,
+      });
     }
   }
 
   await batch.commit();
+
   await writeAuditLog(actor, {
     action: "DELETE",
     entityType: "CoS",
     entityId: id,
     entityName: cosNumber,
-    details: `Deleted CoS allocation ${cosNumber}`,
+    details: `Moved CoS allocation ${cosNumber} to Recently Deleted`,
   });
+}
+
+export async function restoreCosAllocation(
+  id: string,
+  actor: ActorMeta
+): Promise<{ cosNumber: string }> {
+  const now = new Date().toISOString();
+  const snap = await getDoc(doc(db, "cosAllocations", id));
+  if (!snap.exists()) {
+    throw new Error("CoS allocation no longer exists and cannot be restored.");
+  }
+  const current = snap.data() as CosAllocation;
+  let restoredWorkerId = current.archivedWorkerId || "";
+  let restoredWorkerName = current.archivedWorkerName || "";
+
+  let workerExists = false;
+  if (restoredWorkerId) {
+    const workerSnap = await getDoc(doc(db, "workers", restoredWorkerId));
+    if (workerSnap.exists() && !(workerSnap.data() as Worker).archived) {
+      workerExists = true;
+      restoredWorkerName = (workerSnap.data() as Worker).fullName;
+    } else {
+      restoredWorkerId = "";
+      restoredWorkerName = "";
+    }
+  }
+
+  const nextStatus = resolveRestoredCosStatus(
+    current.archivedPreviousStatus,
+    workerExists
+  );
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, "cosAllocations", id), {
+    archived: false,
+    archivedAt: "",
+    archivedBy: "",
+    status: nextStatus,
+    workerId: restoredWorkerId,
+    workerName: restoredWorkerName,
+    updatedBy: actor.uid,
+    updatedAt: now,
+  });
+
+  if (workerExists && (nextStatus === "Assigned" || nextStatus === "Used")) {
+    batch.update(doc(db, "workers", restoredWorkerId), {
+      cosNumber: current.cosNumber,
+      cosId: id,
+      updatedBy: actor.uid,
+      updatedByName: actor.name,
+      updatedAt: now,
+    });
+  }
+
+  await batch.commit();
+
+  await writeAuditLog(actor, {
+    action: "RESTORE",
+    entityType: "CoS",
+    entityId: id,
+    entityName: current.cosNumber,
+    details: `Restored CoS allocation ${current.cosNumber} (${nextStatus})`,
+  });
+
+  return { cosNumber: current.cosNumber };
 }
 
 // ---------- Applications ----------
@@ -1464,13 +1735,113 @@ export async function deleteApplication(
   refNum: string,
   actor: ActorMeta
 ): Promise<void> {
-  await deleteDoc(doc(db, "applications", id));
+  const now = new Date().toISOString();
+  const isPrivileged = actor.role === "Admin" || actor.role === "Manager";
+  const snap = await getDoc(doc(db, "applications", id));
+  const app = snap.exists() ? (snap.data() as ApplicationRecord) : null;
+
+  if (!isPrivileged && app && (app.status === "Approved" || app.status === "Rejected")) {
+    throw new Error(
+      "Approved or Rejected applications require Admin or Manager role to delete."
+    );
+  }
+
+  await updateDoc(doc(db, "applications", id), {
+    archivedPreviousStatus: app?.status || "Draft",
+    status: "Withdrawn",
+    archived: true,
+    archivedAt: now,
+    archivedBy: actor.uid,
+    updatedBy: actor.uid,
+    updatedAt: now,
+  });
+
   await writeAuditLog(actor, {
     action: "DELETE",
     entityType: "Application",
     entityId: id,
     entityName: refNum,
-    details: `Deleted application ${refNum}`,
+    details: `Moved application ${refNum} to Recently Deleted`,
+  });
+}
+
+export async function restoreApplication(
+  id: string,
+  actor: ActorMeta
+): Promise<{ referenceNumber: string }> {
+  const now = new Date().toISOString();
+  const snap = await getDoc(doc(db, "applications", id));
+  if (!snap.exists()) {
+    throw new Error("Application record no longer exists and cannot be restored.");
+  }
+  const app = snap.data() as ApplicationRecord;
+  const isPrivileged = actor.role === "Admin" || actor.role === "Manager";
+  const restoredStage = resolveRestoredApplicationStage(app.archivedPreviousStatus);
+
+  if (!isPrivileged && (restoredStage === "Approved" || restoredStage === "Rejected")) {
+    throw new Error(
+      "Restoring Approved or Rejected applications requires Admin or Manager role."
+    );
+  }
+
+  await updateDoc(doc(db, "applications", id), {
+    archived: false,
+    archivedAt: "",
+    archivedBy: "",
+    status: restoredStage,
+    updatedBy: actor.uid,
+    updatedAt: now,
+  });
+
+  await writeAuditLog(actor, {
+    action: "RESTORE",
+    entityType: "Application",
+    entityId: id,
+    entityName: app.referenceNumber,
+    details: `Restored application ${app.referenceNumber} (${restoredStage})`,
+  });
+
+  return { referenceNumber: app.referenceNumber };
+}
+
+export async function permanentlyDeleteRecord(
+  entity: "workers" | "cosAllocations" | "applications" | "documents",
+  id: string,
+  label: string,
+  actor: ActorMeta
+): Promise<void> {
+  if (entity === "workers") {
+    const workerSnap = await getDoc(doc(db, "workers", id));
+    const current = workerSnap.exists() ? (workerSnap.data() as Worker) : null;
+    if (current && isZahoorKhanRecord(current) && typeof window !== "undefined") {
+      window.localStorage.setItem("sponsorpro_zahoor_purged_20261217", "1");
+    }
+    const [docSnap, appSnap] = await Promise.all([
+      getDocs(query(collection(db, "documents"), where("workerId", "==", id))),
+      getDocs(query(collection(db, "applications"), where("workerId", "==", id))),
+    ]);
+    const batch = writeBatch(db);
+    batch.delete(doc(db, "workers", id));
+    docSnap.docs.forEach((d) => batch.delete(d.ref));
+    appSnap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  } else {
+    await deleteDoc(doc(db, entity, id));
+  }
+
+  const entityTypeMap: Record<typeof entity, AuditLog["entityType"]> = {
+    workers: "Worker",
+    cosAllocations: "CoS",
+    applications: "Application",
+    documents: "Document",
+  };
+
+  await writeAuditLog(actor, {
+    action: "DELETE",
+    entityType: entityTypeMap[entity],
+    entityId: id,
+    entityName: label,
+    details: `Permanently deleted ${entityTypeMap[entity]} record ${label}`,
   });
 }
 
@@ -1843,26 +2214,28 @@ export async function ensureCoreExpansionRecords(
   return { insertedWorkers, insertedCos };
 }
 
-export async function syncAndMigrateComplianceWorkspace(
-  actor: ActorMeta
-): Promise<void> {
+export async function standardizeAllWorkerSalaries(
+  actor: ActorMeta,
+  targetSalaryGbp = STANDARD_WORKER_SALARY_GBP
+): Promise<{ updatedWorkers: number; updatedCos: number }> {
   const now = new Date().toISOString();
-  const [workersSnap, appsSnap] = await Promise.all([
+  const [workersSnap, cosSnap] = await Promise.all([
     getDocs(collection(db, "workers")),
-    getDocs(collection(db, "applications")),
+    getDocs(collection(db, "cosAllocations")),
   ]);
 
   const ops: Promise<unknown>[] = [];
+  let updatedWorkers = 0;
+  let updatedCos = 0;
 
   workersSnap.docs.forEach((d) => {
     const w = d.data() as Worker;
-    const nextRoute = normalizeVisaRoute(w.visaType);
-    const nextCode = normalizeBrandPrefix(w.employeeCode, "SP-");
-    if (w.visaType !== nextRoute || w.employeeCode !== nextCode) {
+    if (Number(w.salaryGbp) !== targetSalaryGbp || !w.salaryStandardized1035) {
+      updatedWorkers++;
       ops.push(
         updateDoc(doc(db, "workers", d.id), {
-          visaType: nextRoute,
-          employeeCode: nextCode || w.employeeCode,
+          salaryGbp: targetSalaryGbp,
+          salaryStandardized1035: true,
           updatedBy: actor.uid,
           updatedByName: actor.name,
           updatedAt: now,
@@ -1871,7 +2244,239 @@ export async function syncAndMigrateComplianceWorkspace(
     }
   });
 
+  if (actor.role === "Admin" || actor.role === "Manager") {
+    cosSnap.docs.forEach((d) => {
+      const c = d.data() as CosAllocation;
+      if (Number(c.salaryGbp) !== targetSalaryGbp || !c.salaryStandardized1035) {
+        updatedCos++;
+        ops.push(
+          updateDoc(doc(db, "cosAllocations", d.id), {
+            salaryGbp: targetSalaryGbp,
+            salaryStandardized1035: true,
+            updatedBy: actor.uid,
+            updatedAt: now,
+          })
+        );
+      }
+    });
+  }
+
+  if (ops.length > 0) {
+    await Promise.allSettled(ops);
+    await writeAuditLog(actor, {
+      action: "UPDATE",
+      entityType: "Worker",
+      entityId: "bulk-salary-standardize",
+      entityName: `Standard Salary £${targetSalaryGbp}`,
+      details: `Standardized salary to £${targetSalaryGbp} across ${updatedWorkers} worker(s) and ${updatedCos} CoS record(s).`,
+    }).catch(() => {});
+  }
+
+  return { updatedWorkers, updatedCos };
+}
+
+export async function syncAndMigrateComplianceWorkspace(
+  actor: ActorMeta
+): Promise<void> {
+  const now = new Date().toISOString();
+  const [workersSnap, appsSnap, cosSnap] = await Promise.all([
+    getDocs(collection(db, "workers")),
+    getDocs(collection(db, "applications")),
+    getDocs(collection(db, "cosAllocations")),
+  ]);
+
+  const ops: Promise<unknown>[] = [];
+
   const isPrivileged = actor.role === "Admin" || actor.role === "Manager";
+
+  let foundZahoorDoc = false;
+  const zahoorCosDoc = cosSnap.docs.find((cDoc) => {
+    const c = cDoc.data() as CosAllocation;
+    return (c.cosNumber || "").trim().toUpperCase() === "C5591A284";
+  });
+
+  workersSnap.docs.forEach((d) => {
+    const w = d.data() as Worker;
+    if (isLegacyTestWorker(w)) {
+      if (isPrivileged) {
+        ops.push(
+          deleteDoc(doc(db, "workers", d.id)).catch(() =>
+            !w.archived
+              ? updateDoc(doc(db, "workers", d.id), {
+                  archived: true,
+                  archivedAt: now,
+                  archivedBy: actor.uid,
+                  cosId: "",
+                  cosNumber: "",
+                  updatedBy: actor.uid,
+                  updatedByName: actor.name,
+                  updatedAt: now,
+                })
+              : Promise.resolve()
+          )
+        );
+      } else if (!w.archived) {
+        ops.push(
+          updateDoc(doc(db, "workers", d.id), {
+            archived: true,
+            archivedAt: now,
+            archivedBy: actor.uid,
+            cosId: "",
+            cosNumber: "",
+            updatedBy: actor.uid,
+            updatedByName: actor.name,
+            updatedAt: now,
+          })
+        );
+      }
+      return;
+    }
+
+    if (isZahoorKhanRecord(w)) {
+      foundZahoorDoc = true;
+      if (shouldAutoRestoreZahoorKhan(w)) {
+        const matchedCos = zahoorCosDoc
+          ? {
+              id: zahoorCosDoc.id,
+              cosNumber: (zahoorCosDoc.data() as CosAllocation).cosNumber,
+            }
+          : { id: w.archivedCosId || w.cosId || "", cosNumber: "C5591A284" };
+        const restoreFields = buildWorkerRestoreFields({
+          worker: w,
+          matchedCos,
+          actorUid: actor.uid,
+          actorName: actor.name,
+          now,
+        });
+        ops.push(
+          updateDoc(doc(db, "workers", d.id), {
+            ...restoreFields,
+            zahoorRestored20261217: true,
+          })
+        );
+        ops.push(
+          getDocs(query(collection(db, "documents"), where("workerId", "==", d.id))).then(
+            (docSnap) =>
+              Promise.allSettled(
+                docSnap.docs
+                  .filter((docItem) => Boolean((docItem.data() as WorkerDocument).archived))
+                  .map((docItem) =>
+                    updateDoc(docItem.ref, {
+                      archived: false,
+                      archivedAt: "",
+                      archivedBy: "",
+                    })
+                  )
+              )
+          )
+        );
+      }
+    }
+
+    const nextRoute = normalizeVisaRoute(w.visaType);
+    const nextCode = normalizeBrandPrefix(w.employeeCode, "SP-");
+    const needsSalary1035 =
+      !w.salaryStandardized1035 && Number(w.salaryGbp) !== STANDARD_WORKER_SALARY_GBP;
+    if (w.visaType !== nextRoute || w.employeeCode !== nextCode || needsSalary1035) {
+      ops.push(
+        updateDoc(doc(db, "workers", d.id), {
+          visaType: nextRoute,
+          employeeCode: nextCode || w.employeeCode,
+          ...(needsSalary1035
+            ? {
+                salaryGbp: STANDARD_WORKER_SALARY_GBP,
+                salaryStandardized1035: true,
+              }
+            : {}),
+          updatedBy: actor.uid,
+          updatedByName: actor.name,
+          updatedAt: now,
+        })
+      );
+    }
+  });
+
+  // Safety net: if Zahoor Khan was permanently removed prior to soft-archive, recreate once from CORE_EXPANSION_RECORDS[1]
+  const zahoorPurgedFlag =
+    typeof window !== "undefined" &&
+    window.localStorage.getItem("sponsorpro_zahoor_purged_20261217") === "1";
+  const zahoorSeedFlag =
+    typeof window !== "undefined" &&
+    window.localStorage.getItem("sponsorpro_zahoor_restored_20261217") === "1";
+  if (!foundZahoorDoc && !zahoorPurgedFlag && !zahoorSeedFlag) {
+    const rec = CORE_EXPANSION_RECORDS[1];
+    ops.push(
+      addDoc(collection(db, "workers"), {
+        employeeCode: rec.employeeCode,
+        fullName: rec.fullName,
+        email: rec.email,
+        phone: rec.phone,
+        nationality: rec.nationality,
+        dateOfBirth: rec.dateOfBirth,
+        passportNumber: rec.passportNumber,
+        passportExpiry: rec.passportExpiry,
+        visaType: rec.visaType,
+        visaNumber: rec.visaNumber,
+        visaStatus: rec.visaStatus,
+        visaIssueDate: rec.visaIssueDate,
+        visaExpiry: rec.visaExpiry,
+        cosNumber: rec.cosNumber,
+        cosId: zahoorCosDoc?.id || "",
+        jobTitle: rec.jobTitle,
+        socCode: rec.socCode,
+        salaryGbp: STANDARD_WORKER_SALARY_GBP,
+        salaryStandardized1035: true,
+        branch: rec.branch,
+        department: rec.department,
+        rightToWorkVerified: true,
+        remindersSent: {},
+        notes: rec.notes,
+        zahoorRestored20261217: true,
+        createdBy: actor.uid,
+        createdAt: now,
+        updatedAt: now,
+      }).then(() => {
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem("sponsorpro_zahoor_restored_20261217", "1");
+        }
+      })
+    );
+  }
+
+  if (isPrivileged) {
+    cosSnap.docs.forEach((d) => {
+      const c = d.data() as CosAllocation;
+      if ((c.cosNumber || "").trim().toUpperCase() === "ASF") {
+        if (actor.role === "Admin") {
+          ops.push(deleteDoc(doc(db, "cosAllocations", d.id)).catch(() => {}));
+        } else {
+          ops.push(
+            updateDoc(doc(db, "cosAllocations", d.id), {
+              archived: true,
+              workerId: "",
+              workerName: "",
+              status: "Withdrawn",
+              updatedBy: actor.uid,
+              updatedAt: now,
+            }).catch(() => {})
+          );
+        }
+        return;
+      }
+      const needsCosSalary1035 =
+        !c.salaryStandardized1035 && Number(c.salaryGbp) !== STANDARD_WORKER_SALARY_GBP;
+      if (needsCosSalary1035) {
+        ops.push(
+          updateDoc(doc(db, "cosAllocations", d.id), {
+            salaryGbp: STANDARD_WORKER_SALARY_GBP,
+            salaryStandardized1035: true,
+            updatedBy: actor.uid,
+            updatedAt: now,
+          })
+        );
+      }
+    });
+  }
   appsSnap.docs.forEach((d) => {
     const a = d.data() as ApplicationRecord;
     if (!isPrivileged && (a.status === "Approved" || a.status === "Rejected")) {

@@ -22,14 +22,16 @@ import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
 import { CosPaymentModal } from "@/components/cos/CosPaymentModal";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { DeletedArchiveModal } from "@/components/ui/DeletedArchiveModal";
 import { Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Pagination } from "@/components/ui/Pagination";
 import { SortHeader } from "@/components/ui/SortHeader";
-import { ToastStack, type ToastMessage } from "@/components/ui/Toast";
+import { ToastStack, type ToastAction, type ToastMessage } from "@/components/ui/Toast";
 import { APPLICATION_STAGES, VISA_TYPES } from "@/lib/constants";
 import {
   calculateDynamicCosFees,
+  formatPaymentStatusLabel,
   normalizeCosPaymentConfig,
   resolveCosPayment,
 } from "@/lib/cos-payment";
@@ -37,6 +39,8 @@ import { applicationSchema } from "@/lib/schemas";
 import {
   createApplication,
   deleteApplication,
+  permanentlyDeleteRecord,
+  restoreApplication,
   saveAlertLog,
   updateApplication,
 } from "@/lib/firebase/firestore-service";
@@ -68,6 +72,7 @@ export function ApplicationsView() {
   const { actor, permissions, permissionError, getIdToken } = useAuth();
   const {
     applications,
+    archivedApplications,
     workers,
     cosAllocations,
     cosPaymentConfig,
@@ -99,6 +104,7 @@ export function ApplicationsView() {
   const [paymentCosTarget, setPaymentCosTarget] = useState<CosAllocation | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ApplicationRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   // Create form state
@@ -122,10 +128,13 @@ export function ApplicationsView() {
   const [notifyWorker, setNotifyWorker] = useState(true);
   const [transitioning, setTransitioning] = useState(false);
 
-  const pushToast = (type: "success" | "error", text: string) => {
+  const pushToast = (type: "success" | "error", text: string, action?: ToastAction) => {
     const id = Date.now() + Math.random();
-    setToasts((p) => [...p, { id, type, text }]);
-    setTimeout(() => setToasts((p) => p.filter((t) => t.id !== id)), 4500);
+    setToasts((p) => [...p, { id, type, text, action }]);
+    setTimeout(
+      () => setToasts((p) => p.filter((t) => t.id !== id)),
+      action ? 9000 : 4500
+    );
   };
 
   const openCreateModal = (preselectedWorkerId = "") => {
@@ -421,6 +430,79 @@ export function ApplicationsView() {
     }
   };
 
+  const handleQuickStageChange = async (
+    app: ApplicationRecord,
+    nextStage: ApplicationStage
+  ) => {
+    if (nextStage === app.status) return;
+    if (!actor) {
+      pushToast(
+        "error",
+        permissionError || syncError || "Account sync is required before updating stages."
+      );
+      return;
+    }
+    if (
+      (nextStage === "Approved" || nextStage === "Rejected") &&
+      !permissions.canApproveApplications
+    ) {
+      pushToast("error", "Only Managers or Admins can Approve or Reject applications.");
+      return;
+    }
+    if (!permissions.canApproveApplications && ["Approved", "Rejected"].includes(app.status)) {
+      pushToast("error", "Completed applications can only be modified by a Manager or Admin.");
+      return;
+    }
+
+    try {
+      const nowIso = new Date().toISOString();
+      const todayIso = nowIso.slice(0, 10);
+      const history = [
+        ...(app.stageHistory || []),
+        {
+          stage: nextStage,
+          actorName: actor.name,
+          actorRole: actor.role,
+          note: `Stage updated to ${nextStage}`,
+          timestamp: nowIso,
+        },
+      ];
+      const auditAction =
+        nextStage === "Approved"
+          ? "APPROVE"
+          : nextStage === "Rejected"
+            ? "REJECT"
+            : "UPDATE";
+
+      await updateApplication(
+        app.id,
+        {
+          referenceNumber: app.referenceNumber,
+          workerName: app.workerName,
+          status: nextStage,
+          stageHistory: history,
+          submittedDate:
+            nextStage === "Submitted to UKVI"
+              ? app.submittedDate || todayIso
+              : app.submittedDate,
+          decisionDate:
+            nextStage === "Approved" || nextStage === "Rejected"
+              ? todayIso
+              : app.decisionDate,
+        },
+        actor,
+        auditAction,
+        `Application ${app.referenceNumber} transitioned to ${nextStage}`
+      );
+      pushToast("success", `${app.referenceNumber} updated to ${nextStage}.`);
+    } catch (err) {
+      pushToast(
+        "error",
+        getFriendlyErrorMessage(err, "Failed to update application stage.")
+      );
+    }
+  };
+
   const confirmDelete = async () => {
     if (!actor) {
       pushToast(
@@ -430,11 +512,22 @@ export function ApplicationsView() {
       return;
     }
     if (!permissions.canDeleteWorkers || !deleteTarget) return;
+    const target = deleteTarget;
     setDeleting(true);
     try {
-      await deleteApplication(deleteTarget.id, deleteTarget.referenceNumber, actor);
-      pushToast("success", `Deleted ${deleteTarget.referenceNumber}.`);
+      await deleteApplication(target.id, target.referenceNumber, actor);
       setDeleteTarget(null);
+      pushToast("success", `Moved ${target.referenceNumber} to Recently Deleted.`, {
+        label: "Undo",
+        onClick: async () => {
+          try {
+            await restoreApplication(target.id, actor);
+            pushToast("success", `Restored application ${target.referenceNumber}.`);
+          } catch (err) {
+            pushToast("error", getFriendlyErrorMessage(err, "Unable to restore application."));
+          }
+        },
+      });
     } catch (err) {
       pushToast("error", getFriendlyErrorMessage(err, "Delete failed."));
     } finally {
@@ -537,7 +630,22 @@ export function ApplicationsView() {
             Approval and UKVI submission.
           </p>
         </div>
-        <div className="grid w-full grid-cols-1 gap-2.5 sm:flex sm:w-auto sm:items-center sm:gap-2.5 shrink-0">
+        <div className="grid w-full grid-cols-1 gap-2.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-2.5 shrink-0">
+          {permissions.canDeleteWorkers && (
+            <button
+              type="button"
+              onClick={() => setArchiveOpen(true)}
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 whitespace-nowrap"
+            >
+              <RotateCcw className="h-3.5 w-3.5 shrink-0 text-[#1a365d]" />
+              <span>Recently Deleted</span>
+              {archivedApplications.length > 0 && (
+                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 tabular-nums">
+                  {archivedApplications.length}
+                </span>
+              )}
+            </button>
+          )}
           <div className="grid h-10 grid-cols-2 rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs font-semibold sm:inline-flex">
             <button
               type="button"
@@ -817,7 +925,7 @@ export function ApplicationsView() {
                               const pay = resolveCosPayment(linkedCos, normalizedPaymentConfig);
                               return (
                                 <StatusBadge
-                                  label={`Fee: ${pay.paymentStatus}`}
+                                  label={`Fee: ${formatPaymentStatusLabel(pay.paymentStatus)}`}
                                   dot={false}
                                   className="px-1.5 py-0 text-[10px]"
                                 />
@@ -840,7 +948,36 @@ export function ApplicationsView() {
                           {formatDate(app.targetDate)}
                         </td>
                         <td className="px-4 py-3.5">
-                          <StatusBadge label={app.status} />
+                          {permissions.canCreateApplications &&
+                          (permissions.canApproveApplications ||
+                            !["Approved", "Rejected"].includes(app.status)) ? (
+                            <select
+                              aria-label={`Change stage for ${app.referenceNumber}`}
+                              value={app.status}
+                              onChange={(e) =>
+                                void handleQuickStageChange(
+                                  app,
+                                  e.target.value as ApplicationStage
+                                )
+                              }
+                              className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-[#1a365d] focus:border-[#1a365d] focus:outline-none"
+                            >
+                              {APPLICATION_STAGES.map((st) => (
+                                <option
+                                  key={st}
+                                  value={st}
+                                  disabled={
+                                    (st === "Approved" || st === "Rejected") &&
+                                    !permissions.canApproveApplications
+                                  }
+                                >
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <StatusBadge label={app.status} />
+                          )}
                         </td>
                         <td className="px-4 py-3.5 text-right">
                           <div className="flex justify-end gap-1">
@@ -1141,7 +1278,12 @@ export function ApplicationsView() {
                       : `Estimated CoS Fee Schedule (${inferredCosType})`}
                   </div>
                   <div className="flex items-center gap-2">
-                    {feeRes && <StatusBadge label={feeRes.paymentStatus} dot={false} />}
+                    {feeRes && (
+                      <StatusBadge
+                        label={formatPaymentStatusLabel(feeRes.paymentStatus)}
+                        dot={false}
+                      />
+                    )}
                     <span className="font-bold text-[#1a365d] tabular-nums">
                       Payable: {formatCurrencyGbp(totalPayable)}
                     </span>
@@ -1322,7 +1464,7 @@ export function ApplicationsView() {
                         No CoS Linked Yet · Estimated Fee {formatCurrencyGbp(est.totalPayableGbp)}
                       </div>
                       <div className="mt-0.5 text-[11px] text-amber-800">
-                        Allocate {inferredCosType === "Undefined" ? "an" : "a"} {inferredCosType} CoS to submit fee payment &amp; upload proof.
+                        Allocate {inferredCosType === "Undefined" ? "an" : "a"} {inferredCosType} CoS to record fees and set Paid / Unpaid status.
                       </div>
                     </div>
                     <Link
@@ -1344,9 +1486,8 @@ export function ApplicationsView() {
                       <span className="font-mono font-bold text-[#1a365d]">
                         CoS {linkedCos.cosNumber} Fees
                       </span>
-                      <StatusBadge label={pay.paymentStatus} dot={false} />
                       <StatusBadge
-                        label={`Proof: ${pay.proofStatus}`}
+                        label={formatPaymentStatusLabel(pay.paymentStatus)}
                         dot={false}
                       />
                     </div>
@@ -1362,10 +1503,7 @@ export function ApplicationsView() {
                       <CreditCard className="h-3.5 w-3.5" />
                       {pay.paymentStatus === "Paid"
                         ? "View Payment & Receipt"
-                        : permissions.canVerifyCosPayments &&
-                            pay.proofStatus === "Pending Review"
-                          ? "Verify Payment Proof"
-                          : "Submit Payment / Proof"}
+                        : "Update Payment Status"}
                     </button>
                   </div>
 
@@ -1595,8 +1733,47 @@ export function ApplicationsView() {
         onConfirm={confirmDelete}
         busy={deleting}
         title={`Delete Application · ${deleteTarget?.referenceNumber || ""}`}
-        description={`Are you sure you want to delete application ${deleteTarget?.referenceNumber || ""} for ${deleteTarget?.workerName || ""}? This action cannot be undone.`}
+        description={`Deleting application ${deleteTarget?.referenceNumber || ""} for ${deleteTarget?.workerName || ""} will move it to Recently Deleted.`}
+        doubleConfirmNote="Confirm one more time to move this application to Recently Deleted. You can click Undo right after deleting."
         confirmLabel="Delete Application"
+      />
+
+      <DeletedArchiveModal
+        open={archiveOpen}
+        onClose={() => setArchiveOpen(false)}
+        title={`Recently Deleted Applications (${archivedApplications.length})`}
+        emptyLabel="No deleted applications waiting to be restored."
+        items={archivedApplications.map((a) => ({
+          id: a.id,
+          title: `${a.referenceNumber} (${a.workerName})`,
+          subtitle: `${a.applicationType} · Previous stage: ${a.archivedPreviousStatus || "Draft"}`,
+          deletedAt: a.archivedAt,
+        }))}
+        canPermanentDelete={permissions.canManageSettings || permissions.canApproveApplications}
+        onRestore={async (item) => {
+          if (!actor) {
+            pushToast("error", permissionError || syncError || "Account sync required.");
+            return;
+          }
+          try {
+            const res = await restoreApplication(item.id, actor);
+            pushToast("success", `Restored application ${res.referenceNumber}.`);
+          } catch (err) {
+            pushToast("error", getFriendlyErrorMessage(err, "Unable to restore application."));
+          }
+        }}
+        onPermanentDelete={async (item) => {
+          if (!actor) {
+            pushToast("error", permissionError || syncError || "Account sync required.");
+            return;
+          }
+          try {
+            await permanentlyDeleteRecord("applications", item.id, item.title, actor);
+            pushToast("success", `Permanently deleted ${item.title}.`);
+          } catch (err) {
+            pushToast("error", getFriendlyErrorMessage(err, "Permanent delete failed."));
+          }
+        }}
       />
 
       <ToastStack

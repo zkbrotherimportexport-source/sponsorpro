@@ -100,11 +100,11 @@ export const DEFAULT_CONFIGURABLE_PAYMENT_METHODS: ConfigurablePaymentMethod[] =
     name: "Bank Transfer",
     methodType: "Bank Transfer",
     instructions:
-      "Transfer total payable to the nominated sponsor compliance bank account quoting the payment reference, then upload your bank remittance receipt for admin verification.",
+      "Transfer total payable to the nominated sponsor compliance bank account quoting the payment reference, then set the status to Paid or Unpaid (Pending) using the status dropdown.",
     accountDetails:
       "Account Name: Sponsor Compliance Client Account · Sort Code: 20-00-00 · Account No: 12345678",
     referencePrefix: "BACS",
-    requiresProof: true,
+    requiresProof: false,
     active: true,
   },
   {
@@ -112,11 +112,11 @@ export const DEFAULT_CONFIGURABLE_PAYMENT_METHODS: ConfigurablePaymentMethod[] =
     name: "Card Payment",
     methodType: "Card Payment",
     instructions:
-      "Complete payment using an approved corporate or debit/credit card via the finance desk or official portal, enter the authorisation reference, and upload the card payment receipt.",
+      "Complete payment using an approved corporate or debit/credit card via the finance desk or official portal, enter the authorisation reference, then update the payment status dropdown.",
     accountDetails:
       "Finance Desk Card Settlement · Enter last 4 card digits & transaction receipt reference",
     referencePrefix: "CARD",
-    requiresProof: true,
+    requiresProof: false,
     active: true,
   },
   {
@@ -124,7 +124,7 @@ export const DEFAULT_CONFIGURABLE_PAYMENT_METHODS: ConfigurablePaymentMethod[] =
     name: "Sponsor Credit Account",
     methodType: "Portal / Account",
     instructions:
-      "Settle against the pre-funded sponsor credit ledger. Admin verification confirms ledger allocation before marking payment as Paid.",
+      "Settle against the pre-funded sponsor credit ledger and select Paid or Unpaid (Pending) directly in the status dropdown.",
     accountDetails: "Internal Sponsor Finance Ledger · Cost Centre Approval",
     referencePrefix: "ACCT",
     requiresProof: false,
@@ -136,11 +136,27 @@ export const DEFAULT_COS_PAYMENT_CONFIG: CosPaymentConfigSettings = {
   currency: "GBP",
   requireAdminVerificationForPaid: true,
   receiptIssuerNote:
-    "All CoS fee payments require verified confirmation by an authorised Administrator before settlement is marked Paid.",
+    "CoS payment status is managed manually via the Paid / Unpaid (Pending) status selector and recorded in the audit ledger.",
   feeItems: DEFAULT_CONFIGURABLE_FEE_ITEMS,
   paymentMethods: DEFAULT_CONFIGURABLE_PAYMENT_METHODS,
   updatedAt: "2026-01-01T00:00:00.000Z",
 };
+
+export function formatPaymentStatusLabel(
+  status?: CosPaymentStatus | string | null
+): string {
+  switch (status) {
+    case "Paid":
+      return "Paid";
+    case "Failed":
+      return "Failed";
+    case "Refunded":
+      return "Refunded";
+    case "Pending":
+    default:
+      return "Unpaid (Pending)";
+  }
+}
 
 export interface DynamicCosFeeInput {
   cosType: CosType;
@@ -349,6 +365,13 @@ export function validatePaymentVerificationGate(params: {
     return {
       ok: false,
       error: "Only an Administrator can issue or record a payment refund.",
+    };
+  }
+
+  if (params.targetStatus === "Pending" && !params.canVerifyPayments) {
+    return {
+      ok: false,
+      error: "Only an Administrator can change verified payment status back to Pending.",
     };
   }
 

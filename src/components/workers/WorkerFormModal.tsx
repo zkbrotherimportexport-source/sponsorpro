@@ -6,6 +6,7 @@ import {
   BRANCHES,
   DEPARTMENTS,
   SOC_CODES,
+  STANDARD_WORKER_SALARY_GBP,
   VISA_TYPES,
 } from "@/lib/constants";
 import { workerSchema } from "@/lib/schemas";
@@ -45,7 +46,7 @@ export function WorkerFormModal({
   const [cosNumber, setCosNumber] = useState("");
   const [jobTitle, setJobTitle] = useState("");
   const [socCode, setSocCode] = useState("1161");
-  const [salaryGbp, setSalaryGbp] = useState("38700");
+  const [salaryGbp, setSalaryGbp] = useState(String(STANDARD_WORKER_SALARY_GBP));
   const [branch, setBranch] = useState(BRANCHES[0]);
   const [department, setDepartment] = useState(DEPARTMENTS[0]);
   const [rightToWorkVerified, setRightToWorkVerified] = useState(true);
@@ -113,7 +114,7 @@ export function WorkerFormModal({
       setCosNumber("");
       setJobTitle("");
       setSocCode("1161");
-      setSalaryGbp("38700");
+      setSalaryGbp(String(STANDARD_WORKER_SALARY_GBP));
       setBranch(BRANCHES[0]);
       setDepartment(DEPARTMENTS[0]);
       setRightToWorkVerified(true);
@@ -374,7 +375,18 @@ export function WorkerFormModal({
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700">Annual Salary (GBP £) *</label>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label className="block text-xs font-medium text-slate-700">CoS Fees (GBP £) *</label>
+              {salaryGbp !== String(STANDARD_WORKER_SALARY_GBP) && (
+                <button
+                  type="button"
+                  onClick={() => setSalaryGbp(String(STANDARD_WORKER_SALARY_GBP))}
+                  className="text-[11px] font-semibold text-[#1a365d] hover:underline"
+                >
+                  Set £{STANDARD_WORKER_SALARY_GBP.toLocaleString("en-GB")}
+                </button>
+              )}
+            </div>
             <input
               type="number"
               min={0}

@@ -94,7 +94,7 @@ export function getFriendlyErrorMessage(
     lower.includes("insufficient permissions") ||
     lower.includes("permission-denied")
   ) {
-    return "Permission denied by server access rules. Verify database access rules are enabled and your account profile is active, then click Retry Sync.";
+    return "Permission denied by server access rules. If your team account is currently set to Staff, promote it to Admin under Settings → Team & Access (from the Admin owner login) and click Retry Sync.";
   }
   return raw || fallback;
 }

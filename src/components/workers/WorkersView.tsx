@@ -18,16 +18,20 @@ import {
 import { useAuth } from "@/context/AuthContext";
 import { useData } from "@/context/DataContext";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { DeletedArchiveModal } from "@/components/ui/DeletedArchiveModal";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Pagination } from "@/components/ui/Pagination";
 import { SortHeader } from "@/components/ui/SortHeader";
-import { ToastStack, type ToastMessage } from "@/components/ui/Toast";
+import { ToastStack, type ToastAction, type ToastMessage } from "@/components/ui/Toast";
 import { WorkerFormModal } from "./WorkerFormModal";
 import { WorkerProfileDrawer } from "./WorkerProfileDrawer";
-import { BRANCHES, VISA_TYPES } from "@/lib/constants";
+import { BRANCHES, STANDARD_WORKER_SALARY_GBP, VISA_TYPES } from "@/lib/constants";
 import {
   createWorker,
   deleteWorker,
+  permanentlyDeleteRecord,
+  restoreWorker,
+  standardizeAllWorkerSalaries,
   updateWorker,
 } from "@/lib/firebase/firestore-service";
 import {
@@ -41,7 +45,7 @@ import type { Worker } from "@/types";
 
 export function WorkersView() {
   const { actor, permissions, permissionError } = useAuth();
-  const { workers, documents, cosAllocations, syncing, syncError, globalSearch } = useData();
+  const { workers, archivedWorkers, documents, cosAllocations, syncing, syncError, globalSearch } = useData();
 
   const [localSearch, setLocalSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
@@ -59,12 +63,16 @@ export function WorkersView() {
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Worker | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  const pushToast = (type: "success" | "error", text: string) => {
+  const pushToast = (type: "success" | "error", text: string, action?: ToastAction) => {
     const id = Date.now() + Math.random();
-    setToasts((p) => [...p, { id, type, text }]);
-    setTimeout(() => setToasts((p) => p.filter((t) => t.id !== id)), 4500);
+    setToasts((p) => [...p, { id, type, text, action }]);
+    setTimeout(
+      () => setToasts((p) => p.filter((t) => t.id !== id)),
+      action ? 9000 : 4500
+    );
   };
 
   useEffect(() => {
@@ -111,6 +119,54 @@ export function WorkersView() {
     });
     return { total: workers.length, active, expiring30, expired, rtwPending };
   }, [workers]);
+
+  const nonStandardSalaryCount = useMemo(
+    () =>
+      workers.filter((w) => Number(w.salaryGbp) !== STANDARD_WORKER_SALARY_GBP)
+        .length,
+    [workers]
+  );
+
+  const [standardizingSalaries, setStandardizingSalaries] = useState(false);
+
+  const handleStandardizeSalaries = async () => {
+    if (!actor) {
+      pushToast("error", permissionError || syncError || "Account sync required.");
+      return;
+    }
+    setStandardizingSalaries(true);
+    try {
+      const res = await standardizeAllWorkerSalaries(actor, STANDARD_WORKER_SALARY_GBP);
+      pushToast(
+        "success",
+        `Updated ${res.updatedWorkers} worker(s) and ${res.updatedCos} CoS record(s) to £${STANDARD_WORKER_SALARY_GBP.toLocaleString("en-GB")}.`
+      );
+    } catch (err) {
+      pushToast("error", getFriendlyErrorMessage(err, "Failed to update CoS fees."));
+    } finally {
+      setStandardizingSalaries(false);
+    }
+  };
+
+  const handleToggleRtw = async (w: Worker) => {
+    if (!actor) {
+      pushToast(
+        "error",
+        permissionError || syncError || "Account sync is required before updating RTW status."
+      );
+      return;
+    }
+    if (!permissions.canCreateEditWorkers) return;
+    try {
+      await updateWorker(w.id, { rightToWorkVerified: !w.rightToWorkVerified }, actor);
+      pushToast(
+        "success",
+        `${w.fullName} marked ${!w.rightToWorkVerified ? "RTW Verified" : "RTW Pending"}.`
+      );
+    } catch (err) {
+      pushToast("error", getFriendlyErrorMessage(err, "Failed to update RTW status."));
+    }
+  };
 
   const hasActiveFilters =
     Boolean(localSearch) ||
@@ -248,14 +304,22 @@ export function WorkersView() {
       return;
     }
     if (!permissions.canDeleteWorkers || !deleteTarget) return;
+    const target = deleteTarget;
     setDeleting(true);
     try {
-      await deleteWorker(deleteTarget.id, deleteTarget.fullName, actor);
-      pushToast(
-        "success",
-        `Deleted worker ${deleteTarget.fullName} and cleaned linked records.`
-      );
+      await deleteWorker(target.id, target.fullName, actor);
       setDeleteTarget(null);
+      pushToast("success", `Moved ${target.fullName} to Recently Deleted.`, {
+        label: "Undo",
+        onClick: async () => {
+          try {
+            await restoreWorker(target.id, actor);
+            pushToast("success", `Restored worker ${target.fullName}.`);
+          } catch (err) {
+            pushToast("error", getFriendlyErrorMessage(err, "Unable to restore worker."));
+          }
+        },
+      });
     } catch (err) {
       pushToast("error", getFriendlyErrorMessage(err, "Delete failed."));
     } finally {
@@ -275,7 +339,7 @@ export function WorkersView() {
       "Visa Route",
       "Visa Expiry",
       "CoS #",
-      "Salary (GBP)",
+      "CoS Fees (GBP)",
       "RTW Verified",
       "Status",
     ];
@@ -324,7 +388,35 @@ export function WorkersView() {
             compliance document vaults.
           </p>
         </div>
-        <div className="grid w-full grid-cols-2 gap-2.5 sm:flex sm:w-auto sm:items-center sm:gap-2.5 shrink-0">
+        <div className="grid w-full grid-cols-2 gap-2.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-2.5 shrink-0">
+          {permissions.canCreateEditWorkers && nonStandardSalaryCount > 0 && (
+            <button
+              type="button"
+              disabled={standardizingSalaries}
+              onClick={() => void handleStandardizeSalaries()}
+              className="col-span-2 inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 text-xs font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50 whitespace-nowrap sm:col-span-1"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+              {standardizingSalaries
+                ? "Updating..."
+                : `Set All £${STANDARD_WORKER_SALARY_GBP.toLocaleString("en-GB")} (${nonStandardSalaryCount})`}
+            </button>
+          )}
+          {permissions.canDeleteWorkers && (
+            <button
+              type="button"
+              onClick={() => setArchiveOpen(true)}
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 whitespace-nowrap"
+            >
+              <RotateCcw className="h-3.5 w-3.5 shrink-0 text-[#1a365d]" />
+              <span>Recently Deleted</span>
+              {archivedWorkers.length > 0 && (
+                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 tabular-nums">
+                  {archivedWorkers.length}
+                </span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExportCsv}
@@ -341,7 +433,7 @@ export function WorkersView() {
                 setEditingWorker(null);
                 setFormOpen(true);
               }}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#1a365d] px-3.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#13294b] whitespace-nowrap sm:px-4 sm:text-sm"
+              className="col-span-2 inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#1a365d] px-3.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#13294b] whitespace-nowrap sm:col-span-1 sm:px-4 sm:text-sm"
             >
               <Plus className="h-4 w-4 shrink-0 text-[#d4af37]" />
               <span>
@@ -568,7 +660,7 @@ export function WorkersView() {
                       <SortHeader label="Visa Expiry" field="visaExpiry" sortField={sortField} sortDir={sortDir} onSort={handleSort} />
                     </th>
                     <th className="px-4 py-3">
-                      <SortHeader label="Salary" field="salaryGbp" sortField={sortField} sortDir={sortDir} onSort={handleSort} />
+                      <SortHeader label="CoS Fees" field="salaryGbp" sortField={sortField} sortDir={sortDir} onSort={handleSort} />
                     </th>
                     <th className="px-4 py-3">
                       <SortHeader label="Status" field="visaStatus" sortField={sortField} sortDir={sortDir} onSort={handleSort} />
@@ -669,13 +761,25 @@ export function WorkersView() {
                               {docCount}
                             </button>
                             {w.rightToWorkVerified ? (
-                              <span title="RTW Verified">
-                                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleRtw(w)}
+                                className="rounded-full p-0.5 text-emerald-600 transition hover:bg-emerald-50"
+                                title="RTW Verified — click to toggle"
+                                aria-label={`Toggle RTW status for ${w.fullName}`}
+                              >
+                                <CheckCircle2 className="h-4 w-4" />
+                              </button>
                             ) : (
-                              <span title="RTW Pending">
-                                <XCircle className="h-4 w-4 text-rose-500" />
-                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleRtw(w)}
+                                className="rounded-full p-0.5 text-rose-500 transition hover:bg-rose-50"
+                                title="RTW Pending — click to mark Verified"
+                                aria-label={`Toggle RTW status for ${w.fullName}`}
+                              >
+                                <XCircle className="h-4 w-4" />
+                              </button>
                             )}
                           </div>
                         </td>
@@ -759,6 +863,16 @@ export function WorkersView() {
                         <span className="text-slate-400">CoS: </span>
                         <span className="font-mono">{w.cosNumber || "—"}</span>
                       </div>
+                      <div>
+                        <span className="text-slate-400">CoS Fees: </span>
+                        <strong className="text-slate-800">{formatCurrencyGbp(w.salaryGbp)}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400">RTW: </span>
+                        <strong className={w.rightToWorkVerified ? "text-emerald-700" : "text-rose-600"}>
+                          {w.rightToWorkVerified ? "Verified" : "Pending"}
+                        </strong>
+                      </div>
                     </div>
                     <div className="flex items-center gap-2 pt-1">
                       <button
@@ -823,6 +937,15 @@ export function WorkersView() {
         worker={selectedWorker}
         onClose={() => setSelectedWorkerId(null)}
         onToast={pushToast}
+        onEditWorker={(w) => {
+          setSelectedWorkerId(null);
+          setEditingWorker(w);
+          setFormOpen(true);
+        }}
+        onDeleteWorker={(w) => {
+          setSelectedWorkerId(null);
+          setDeleteTarget(w);
+        }}
       />
 
       <ConfirmDialog
@@ -831,8 +954,47 @@ export function WorkersView() {
         onConfirm={confirmDelete}
         busy={deleting}
         title={`Delete Worker · ${deleteTarget?.fullName || ""}`}
-        description={`Deleting ${deleteTarget?.fullName || "this worker"} (${deleteTarget?.employeeCode || ""}) will permanently remove their profile, linked documents, and linked applications, and unlink any assigned CoS record.`}
+        description={`Deleting ${deleteTarget?.fullName || "this worker"} (${deleteTarget?.employeeCode || ""}) will move their profile, documents, and applications to Recently Deleted and unlink any assigned CoS record.`}
+        doubleConfirmNote="Confirm one more time to move this worker to Recently Deleted. You can Undo immediately or restore from Recently Deleted anytime."
         confirmLabel="Delete Worker"
+      />
+
+      <DeletedArchiveModal
+        open={archiveOpen}
+        onClose={() => setArchiveOpen(false)}
+        title={`Recently Deleted Workers (${archivedWorkers.length})`}
+        emptyLabel="No deleted workers waiting to be restored."
+        items={archivedWorkers.map((w) => ({
+          id: w.id,
+          title: `${w.fullName} (${w.employeeCode})`,
+          subtitle: `${w.jobTitle} · CoS: ${w.archivedCosNumber || w.cosNumber || "None"}`,
+          deletedAt: w.archivedAt,
+        }))}
+        canPermanentDelete={permissions.canManageSettings || permissions.canApproveApplications}
+        onRestore={async (item) => {
+          if (!actor) {
+            pushToast("error", permissionError || syncError || "Account sync required.");
+            return;
+          }
+          try {
+            const res = await restoreWorker(item.id, actor);
+            pushToast("success", `Restored worker ${res.workerName}.`);
+          } catch (err) {
+            pushToast("error", getFriendlyErrorMessage(err, "Unable to restore worker."));
+          }
+        }}
+        onPermanentDelete={async (item) => {
+          if (!actor) {
+            pushToast("error", permissionError || syncError || "Account sync required.");
+            return;
+          }
+          try {
+            await permanentlyDeleteRecord("workers", item.id, item.title, actor);
+            pushToast("success", `Permanently deleted ${item.title}.`);
+          } catch (err) {
+            pushToast("error", getFriendlyErrorMessage(err, "Permanent delete failed."));
+          }
+        }}
       />
 
       <ToastStack

@@ -11,12 +11,14 @@ import {
   DEFAULT_INTEGRATION_SETTINGS,
   DEFAULT_ORG_SETTINGS,
   DEFAULT_QUOTA_SETTINGS,
+  isLegacyTestWorker,
   normalizeBrandPrefix,
   normalizeVisaRoute,
   sanitizeIntegrationSettings,
   sanitizeLegacyAuditText,
   sanitizeOrgSettings,
   sanitizeQuotaSettings,
+  STANDARD_WORKER_SALARY_GBP,
 } from "@/lib/constants";
 import {
   DEFAULT_COS_PAYMENT_CONFIG,
@@ -39,10 +41,14 @@ import type {
 
 interface DataContextValue {
   workers: Worker[];
+  archivedWorkers: Worker[];
   documents: WorkerDocument[];
+  archivedDocuments: WorkerDocument[];
   cosAllocations: CosAllocation[];
+  archivedCosAllocations: CosAllocation[];
   cosTransactions: CosPaymentTransaction[];
   applications: ApplicationRecord[];
+  archivedApplications: ApplicationRecord[];
   alerts: AlertRecord[];
   auditLogs: AuditLog[];
   teamUsers: TeamUser[];
@@ -62,10 +68,14 @@ const DataContext = createContext<DataContextValue | null>(null);
 export function DataProvider({ children }: { children: React.ReactNode }) {
   const { firebaseUser, profile } = useAuth();
   const [workers, setWorkers] = useState<Worker[]>([]);
+  const [archivedWorkers, setArchivedWorkers] = useState<Worker[]>([]);
   const [documents, setDocuments] = useState<WorkerDocument[]>([]);
+  const [archivedDocuments, setArchivedDocuments] = useState<WorkerDocument[]>([]);
   const [cosAllocations, setCosAllocations] = useState<CosAllocation[]>([]);
+  const [archivedCosAllocations, setArchivedCosAllocations] = useState<CosAllocation[]>([]);
   const [cosTransactions, setCosTransactions] = useState<CosPaymentTransaction[]>([]);
   const [applications, setApplications] = useState<ApplicationRecord[]>([]);
+  const [archivedApplications, setArchivedApplications] = useState<ApplicationRecord[]>([]);
   const [alerts, setAlerts] = useState<AlertRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [teamUsers, setTeamUsers] = useState<TeamUser[]>([]);
@@ -91,10 +101,14 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!firebaseUser || !profile?.active) {
       setWorkers([]);
+      setArchivedWorkers([]);
       setDocuments([]);
+      setArchivedDocuments([]);
       setCosAllocations([]);
+      setArchivedCosAllocations([]);
       setCosTransactions([]);
       setApplications([]);
+      setArchivedApplications([]);
       setAlerts([]);
       setAuditLogs([]);
       setTeamUsers([]);
@@ -134,13 +148,15 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         "workers",
         "updatedAt",
         (rows) => {
-          setWorkers(
-            rows.map((w) => ({
+          const normalized = rows
+            .filter((w) => !isLegacyTestWorker(w))
+            .map((w) => ({
               ...w,
               employeeCode: normalizeBrandPrefix(w.employeeCode, "SP-"),
               visaType: normalizeVisaRoute(w.visaType),
-            }))
-          );
+            }));
+          setWorkers(normalized.filter((w) => !w.archived));
+          setArchivedWorkers(normalized.filter((w) => Boolean(w.archived)));
           setSyncing(false);
         },
         handleErr
@@ -148,13 +164,26 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       subscribeCollection<WorkerDocument>(
         "documents",
         "uploadedAt",
-        setDocuments,
+        (rows) => {
+          setDocuments(rows.filter((d) => !d.archived));
+          setArchivedDocuments(rows.filter((d) => Boolean(d.archived)));
+        },
         handleErr
       ),
       subscribeCollection<CosAllocation>(
         "cosAllocations",
         "updatedAt",
-        setCosAllocations,
+        (rows) => {
+          const normalized = rows
+            .filter((c) => (c.cosNumber || "").trim().toUpperCase() !== "ASF")
+            .map((c) =>
+              !c.salaryStandardized1035
+                ? { ...c, salaryGbp: STANDARD_WORKER_SALARY_GBP }
+                : c
+            );
+          setCosAllocations(normalized.filter((c) => !c.archived));
+          setArchivedCosAllocations(normalized.filter((c) => Boolean(c.archived)));
+        },
         handleErr
       ),
       subscribeCollection<CosPaymentTransaction>(
@@ -169,13 +198,13 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         "applications",
         "updatedAt",
         (rows) => {
-          setApplications(
-            rows.map((a) => ({
-              ...a,
-              referenceNumber: normalizeBrandPrefix(a.referenceNumber, "SP-"),
-              visaRoute: normalizeVisaRoute(a.visaRoute),
-            }))
-          );
+          const normalized = rows.map((a) => ({
+            ...a,
+            referenceNumber: normalizeBrandPrefix(a.referenceNumber, "SP-"),
+            visaRoute: normalizeVisaRoute(a.visaRoute),
+          }));
+          setApplications(normalized.filter((a) => !a.archived));
+          setArchivedApplications(normalized.filter((a) => Boolean(a.archived)));
         },
         handleErr
       ),
@@ -249,10 +278,14 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     <DataContext.Provider
       value={{
         workers,
+        archivedWorkers,
         documents,
+        archivedDocuments,
         cosAllocations,
+        archivedCosAllocations,
         cosTransactions,
         applications,
+        archivedApplications,
         alerts,
         auditLogs,
         teamUsers,
