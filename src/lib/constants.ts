@@ -136,6 +136,33 @@ export function isLegacyTestWorker(w: {
   return code === "SP-UK-272" || email === "kalj@gmail.com" || name === "alkfjdl;";
 }
 
+export function isMuhammadZulKashifWorker(w: {
+  employeeCode?: string;
+  fullName?: string;
+  email?: string;
+  cosNumber?: string;
+}): boolean {
+  const code = (w.employeeCode || "").trim().toUpperCase();
+  const name = (w.fullName || "").trim().toLowerCase();
+  const email = (w.email || "").trim().toLowerCase();
+  const cos = (w.cosNumber || "").trim().toUpperCase();
+  return (
+    cos === "C5602B395" ||
+    code === "SP-UK-103" ||
+    name === "muhammad zul kashif" ||
+    email === "zul.kashif@company-staff.uk"
+  );
+}
+
+export function isMuhammadZulKashifCos(c: {
+  cosNumber?: string;
+  workerName?: string;
+}): boolean {
+  const cos = (c.cosNumber || "").trim().toUpperCase();
+  const name = (c.workerName || "").trim().toLowerCase();
+  return cos === "C5602B395" || name === "muhammad zul kashif";
+}
+
 export const CORE_EXPANSION_RECORDS = [
   {
     employeeCode: "SP-UK-101",
@@ -208,7 +235,7 @@ export const CORE_EXPANSION_RECORDS = [
     cosStatus: "Assigned" as const,
     cosIssueDate: "2026-11-30",
     cosExpiryDate: "2027-02-28",
-    jobTitle: "Senior Manager",
+    jobTitle: "Director",
     socCode: "1161",
     salaryGbp: STANDARD_WORKER_SALARY_GBP,
     branch: "London City Office",

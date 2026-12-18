@@ -61,6 +61,7 @@ export interface Worker {
   archivedCosNumber?: string;
   archivedCosId?: string;
   zahoorRestored20261217?: boolean;
+  zulDirectorMigrated20261218?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -279,6 +280,7 @@ export interface CosAllocation {
   archivedWorkerId?: string;
   archivedWorkerName?: string;
   default1035PaidMigrated?: boolean;
+  zulDirectorMigrated20261218?: boolean;
   createdAt: string;
   updatedAt: string;
 }

@@ -12,6 +12,8 @@ import {
   DEFAULT_ORG_SETTINGS,
   DEFAULT_QUOTA_SETTINGS,
   isLegacyTestWorker,
+  isMuhammadZulKashifCos,
+  isMuhammadZulKashifWorker,
   normalizeBrandPrefix,
   normalizeVisaRoute,
   sanitizeIntegrationSettings,
@@ -156,6 +158,11 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
               ...w,
               employeeCode: normalizeBrandPrefix(w.employeeCode, "SP-"),
               visaType: normalizeVisaRoute(w.visaType),
+              ...(isMuhammadZulKashifWorker(w) &&
+              !w.zulDirectorMigrated20261218 &&
+              (w.jobTitle || "").trim() === "Senior Manager"
+                ? { jobTitle: "Director" }
+                : {}),
             }));
           setWorkers(normalized.filter((w) => !w.archived));
           setArchivedWorkers(normalized.filter((w) => Boolean(w.archived)));
@@ -182,7 +189,15 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
               const withSalary = !c.salaryStandardized1035
                 ? { ...c, salaryGbp: STANDARD_WORKER_SALARY_GBP }
                 : c;
-              return normalizeLegacyCosPaymentRecord(withSalary);
+              const payNormalized = normalizeLegacyCosPaymentRecord(withSalary);
+              if (
+                isMuhammadZulKashifCos(payNormalized) &&
+                !payNormalized.zulDirectorMigrated20261218 &&
+                (payNormalized.jobTitle || "").trim() === "Senior Manager"
+              ) {
+                return { ...payNormalized, jobTitle: "Director" };
+              }
+              return payNormalized;
             });
           setCosAllocations(normalized.filter((c) => !c.archived));
           setArchivedCosAllocations(normalized.filter((c) => Boolean(c.archived)));

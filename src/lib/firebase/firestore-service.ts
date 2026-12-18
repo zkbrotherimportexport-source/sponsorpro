@@ -43,6 +43,8 @@ import {
   DEFAULT_QUOTA_SETTINGS,
   getTotalQuotaCap,
   isLegacyTestWorker,
+  isMuhammadZulKashifCos,
+  isMuhammadZulKashifWorker,
   normalizeBrandPrefix,
   normalizeVisaRoute,
   sanitizeIntegrationSettings,
@@ -481,6 +483,14 @@ export async function updateWorker(
   batch.update(doc(db, "workers", id), {
     ...normalized,
     salaryStandardized1035: true,
+    ...(isMuhammadZulKashifWorker({
+      employeeCode: normalized.employeeCode ?? current.employeeCode,
+      fullName: newName,
+      email: newEmail,
+      cosNumber: normalized.cosNumber ?? current.cosNumber,
+    })
+      ? { zulDirectorMigrated20261218: true }
+      : {}),
     updatedBy: actor.uid,
     updatedByName: actor.name,
     updatedAt: now,
@@ -890,6 +900,12 @@ export async function updateCosAllocation(
         }
       : {}),
     cosNumber: nextCosNumber,
+    ...(isMuhammadZulKashifCos({
+      cosNumber: nextCosNumber,
+      workerName: data.workerName ?? current.workerName,
+    })
+      ? { zulDirectorMigrated20261218: true }
+      : {}),
     updatedBy: actor.uid,
     updatedAt: now,
   });
@@ -2175,6 +2191,7 @@ export async function ensureCoreExpansionRecords(
         rightToWorkVerified: true,
         remindersSent: {},
         notes: rec.notes,
+        zulDirectorMigrated20261218: true,
         createdBy: actor.uid,
         createdAt: now,
         updatedAt: now,
@@ -2214,6 +2231,7 @@ export async function ensureCoreExpansionRecords(
         paidBy: actor.uid,
         paidByName: actor.name,
         default1035PaidMigrated: true,
+        zulDirectorMigrated20261218: true,
         createdAt: now,
         updatedAt: now,
       });
@@ -2402,7 +2420,16 @@ export async function syncAndMigrateComplianceWorkspace(
     const nextCode = normalizeBrandPrefix(w.employeeCode, "SP-");
     const needsSalary1035 =
       !w.salaryStandardized1035 && Number(w.salaryGbp) !== STANDARD_WORKER_SALARY_GBP;
-    if (w.visaType !== nextRoute || w.employeeCode !== nextCode || needsSalary1035) {
+    const needsZulDirector =
+      isMuhammadZulKashifWorker(w) &&
+      !w.zulDirectorMigrated20261218 &&
+      (w.jobTitle || "").trim() === "Senior Manager";
+    if (
+      w.visaType !== nextRoute ||
+      w.employeeCode !== nextCode ||
+      needsSalary1035 ||
+      needsZulDirector
+    ) {
       ops.push(
         updateDoc(doc(db, "workers", d.id), {
           visaType: nextRoute,
@@ -2411,6 +2438,12 @@ export async function syncAndMigrateComplianceWorkspace(
             ? {
                 salaryGbp: STANDARD_WORKER_SALARY_GBP,
                 salaryStandardized1035: true,
+              }
+            : {}),
+          ...(needsZulDirector
+            ? {
+                jobTitle: "Director",
+                zulDirectorMigrated20261218: true,
               }
             : {}),
           updatedBy: actor.uid,
@@ -2491,7 +2524,11 @@ export async function syncAndMigrateComplianceWorkspace(
       const needsCosSalary1035 =
         !c.salaryStandardized1035 && Number(c.salaryGbp) !== STANDARD_WORKER_SALARY_GBP;
       const needsDefaultPaid1035 = !c.default1035PaidMigrated;
-      if (needsCosSalary1035 || needsDefaultPaid1035) {
+      const needsZulCosDirector =
+        isMuhammadZulKashifCos(c) &&
+        !c.zulDirectorMigrated20261218 &&
+        (c.jobTitle || "").trim() === "Senior Manager";
+      if (needsCosSalary1035 || needsDefaultPaid1035 || needsZulCosDirector) {
         const normalizedPay = needsDefaultPaid1035
           ? normalizeLegacyCosPaymentRecord(c)
           : c;
@@ -2515,6 +2552,12 @@ export async function syncAndMigrateComplianceWorkspace(
                   priorityFeeGbp: normalizedPay.priorityFeeGbp,
                   feeLineItems: normalizedPay.feeLineItems,
                   default1035PaidMigrated: true,
+                }
+              : {}),
+            ...(needsZulCosDirector
+              ? {
+                  jobTitle: "Director",
+                  zulDirectorMigrated20261218: true,
                 }
               : {}),
             updatedBy: actor.uid,
